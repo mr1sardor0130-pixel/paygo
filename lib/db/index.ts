@@ -10,24 +10,29 @@ const isLocal = connectionString.includes('localhost') || connectionString.inclu
 
 const effectiveConn = connectionString || 'postgresql://postgres:postgres@localhost:5432/paygo'
 
-let rawPool: Pool
+let rawPool: Pool | null = null
 
-try {
-  rawPool = new Pool({
-    connectionString: effectiveConn,
-    ssl: connectionString && !isLocal ? { rejectUnauthorized: false } : undefined,
-    connectionTimeoutMillis: 3000,
-    idleTimeoutMillis: 15000,
-    max: 10,
-  })
-  rawPool.on('error', () => {})
-} catch (err) {
-  rawPool = new Pool()
+if (connectionString) {
+  try {
+    rawPool = new Pool({
+      connectionString,
+      ssl: !isLocal ? { rejectUnauthorized: false } : undefined,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 30000,
+      max: 10,
+      keepAlive: true,
+    })
+    rawPool.on('error', (err) => {
+      console.error('Postgres pool idle error:', err?.message || err)
+    })
+  } catch (err) {
+    console.error('Failed to initialize Postgres pool:', err)
+    rawPool = null
+  }
 }
 
 // ---------------------------------------------------------------------------
-// File & In-Memory Storage Engine
-// Works 100% reliably in Serverless (Vercel), Edge, and Containers (Cloud Run)
+// File & In-Memory Storage Engine (ONLY used when DATABASE_URL is not set)
 // ---------------------------------------------------------------------------
 
 const LOCAL_DATA_DIR = path.join(process.cwd(), 'data')
@@ -50,7 +55,7 @@ function loadInitialData(): Record<string, any[]> {
     } else if (fs.existsSync(TMP_DATA_FILE)) {
       fileContent = fs.readFileSync(TMP_DATA_FILE, 'utf-8')
     }
-  } catch (err) {
+  } catch {
     // Read error fallback
   }
 
@@ -69,18 +74,24 @@ function loadInitialData(): Record<string, any[]> {
     system_roles: [],
     system_tariffs: [],
     system_settings: [],
+    system_configs: [],
     mandatory_channels: [],
     paid_access_rooms: [],
     paid_access_members: [],
+    manual_payment_requests: [],
     delivery_logs: [],
+    webhook_endpoints: [],
+    channel_endpoints: [],
     store_api_keys: [],
+    subscriptions: [],
+    audit_logs: [],
     fundraisers: [],
     donations: [],
     userbot_connections: [],
     business_connections: [],
   }
 
-  // Ensure default shop exists
+  // Ensure default shop exists in local-only mode
   if (!initial.shops || initial.shops.length === 0) {
     initial.shops = [
       {
@@ -94,6 +105,8 @@ function loadInitialData(): Record<string, any[]> {
         accountOwner: 'Hisob egasi',
         approved: true,
         tier: 'free',
+        theme: 'cyber_blue',
+        returnUrl: null,
         createdAt: new Date().toISOString(),
       },
     ]
@@ -163,7 +176,7 @@ function persistDataLater() {
       try {
         fs.writeFileSync(TMP_DATA_FILE, json, 'utf-8')
       } catch {}
-    } catch (e) {
+    } catch {
       // Ignore write errors in read-only environments
     }
   }, 100)
@@ -174,13 +187,12 @@ function getMemoryStore(): Record<string, any[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Drizzle Query Evaluators
+// Drizzle Query Evaluators (local-only mode)
 // ---------------------------------------------------------------------------
 
 function getRowValue(row: any, key: string): any {
   if (!row || !key) return undefined
   if (key in row) return row[key]
-  // Try camelCase <-> snake_case conversions
   const snake = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
   if (snake in row) return row[snake]
   const camel = key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
@@ -197,6 +209,7 @@ function evaluateCond(cond: any, row: any): boolean {
     const subSqls: any[] = []
     let colName: string | null = null
     let targetVal: any = undefined
+    let hasTargetParam = false
 
     for (const chunk of cond.queryChunks) {
       if (!chunk) continue
@@ -204,10 +217,13 @@ function evaluateCond(cond: any, row: any): boolean {
         if ('name' in chunk && 'table' in chunk) {
           colName = chunk.name
         } else if ('value' in chunk) {
-          if (Array.isArray(chunk.value) && typeof chunk.value[0] === 'string') {
+          // Drizzle StringChunk has value: string[] without 'encoder'; Param has 'encoder'
+          const isParamChunk = 'encoder' in chunk
+          if (!isParamChunk && Array.isArray(chunk.value)) {
             textParts.push(chunk.value.join(' ').toLowerCase())
           } else {
             targetVal = chunk.value
+            hasTargetParam = true
           }
         } else if (chunk.queryChunks) {
           subSqls.push(chunk)
@@ -216,7 +232,7 @@ function evaluateCond(cond: any, row: any): boolean {
     }
 
     if (subSqls.length > 0) {
-      const isOr = textParts.some((t) => t.includes('or'))
+      const isOr = textParts.some((t) => /\bor\b/.test(t))
       if (isOr) {
         return subSqls.some((sub) => evaluateCond(sub, row))
       }
@@ -225,7 +241,14 @@ function evaluateCond(cond: any, row: any): boolean {
 
     if (colName !== null) {
       const rowVal = getRowValue(row, colName)
-      if (targetVal === null || targetVal === undefined) {
+      const joinedSql = textParts.join(' ')
+      if (joinedSql.includes('is null')) {
+        return rowVal === null || rowVal === undefined
+      }
+      if (joinedSql.includes('is not null')) {
+        return rowVal !== null && rowVal !== undefined
+      }
+      if (!hasTargetParam || targetVal === null || targetVal === undefined) {
         return rowVal === null || rowVal === undefined
       }
       if (Array.isArray(targetVal)) {
@@ -271,10 +294,6 @@ function resolveTableName(table: any): string {
     return table._?.name || 'shops'
   }
 }
-
-// ---------------------------------------------------------------------------
-// Mock Drizzle Implementation for Instant & Fail-Safe Execution
-// ---------------------------------------------------------------------------
 
 function createInMemoryQueryBuilder(selection?: any) {
   return {
@@ -353,6 +372,7 @@ function createInMemoryQueryBuilder(selection?: any) {
 
 const inMemoryDb = {
   select: (fields?: any) => createInMemoryQueryBuilder(fields),
+  execute: async () => ({ rows: [], rowCount: 0 }),
   insert: (table: any) => {
     const tableName = resolveTableName(table)
     return {
@@ -363,8 +383,19 @@ const inMemoryDb = {
 
         for (const row of rows) {
           const item = { ...row }
-          // If primary key exists, check for duplicate
-          const existingIndex = store[tableName].findIndex((x) => x.id && item.id && x.id === item.id)
+          const pkKey =
+            'id' in item && item.id
+              ? 'id'
+              : 'token' in item && item.token
+                ? 'token'
+                : 'key' in item && item.key
+                  ? 'key'
+                  : 'telegramId' in item && item.telegramId
+                    ? 'telegramId'
+                    : null
+          const existingIndex = pkKey
+            ? store[tableName].findIndex((x) => x[pkKey] && x[pkKey] === item[pkKey])
+            : -1
           if (existingIndex >= 0) {
             store[tableName][existingIndex] = { ...store[tableName][existingIndex], ...item }
           } else {
@@ -377,7 +408,7 @@ const inMemoryDb = {
           onConflictDoUpdate: (config?: any) => {
             if (config?.set) {
               for (const row of rows) {
-                const targetKey = row.id ? 'id' : row.key ? 'key' : row.telegramId ? 'telegramId' : 'id'
+                const targetKey = row.id ? 'id' : row.token ? 'token' : row.key ? 'key' : row.telegramId ? 'telegramId' : 'id'
                 const targetVal = row[targetKey]
                 const idx = store[tableName].findIndex((x) => x[targetKey] === targetVal)
                 if (idx >= 0) {
@@ -445,164 +476,39 @@ const inMemoryDb = {
 }
 
 // ---------------------------------------------------------------------------
-// Postgres Drizzle instance with resilient fallback to inMemoryDb
+// Primary Postgres Drizzle Instance (no silent RAM split-brain!)
 // ---------------------------------------------------------------------------
-
-let isDbDegraded = false
-let degradedTimer: NodeJS.Timeout | null = null
-
-function markDbDegraded() {
-  isDbDegraded = true
-  if (degradedTimer) clearTimeout(degradedTimer)
-  // Try reconnecting after 60 seconds
-  degradedTimer = setTimeout(() => {
-    isDbDegraded = false
-    degradedTimer = null
-  }, 60000)
-}
 
 const drizzlePgInstance = connectionString && rawPool ? drizzlePg(rawPool, { schema }) : null
 
-function wrapQueryBuilder(pgBuilder: any, fallbackRunner: () => any) {
-  if (!pgBuilder || typeof pgBuilder !== 'object') {
-    return pgBuilder
-  }
-
-  // If already degraded, use fallback immediately
-  if (isDbDegraded) {
-    return fallbackRunner()
-  }
-
-  return new Proxy(pgBuilder, {
-    get(target, prop: string | symbol) {
-      const origVal = target[prop]
-
-      if (prop === 'then') {
-        return (resolve: (val: any) => void, reject: (err: any) => void) => {
-          if (isDbDegraded) {
-            try {
-              const fb = fallbackRunner()
-              if (fb && typeof fb.then === 'function') {
-                return fb.then(resolve, reject)
-              }
-              return resolve(fb)
-            } catch (fbErr) {
-              return resolve([])
-            }
-          }
-
-          try {
-            return target
-              .then((result: any) => resolve(result))
-              .catch((err: any) => {
-                console.warn('Postgres error caught, switching to in-memory store:', err?.message || err)
-                markDbDegraded()
-                try {
-                  const fb = fallbackRunner()
-                  if (fb && typeof fb.then === 'function') {
-                    return fb.then(resolve, reject)
-                  }
-                  return resolve(fb)
-                } catch (fbErr) {
-                  return resolve([])
-                }
-              })
-          } catch (err: any) {
-            console.warn('Postgres execution error caught:', err?.message || err)
-            markDbDegraded()
-            const fb = fallbackRunner()
-            if (fb && typeof fb.then === 'function') {
-              return fb.then(resolve, reject)
-            }
-            return resolve(fb)
-          }
-        }
-      }
-
-      if (typeof origVal === 'function') {
-        return (...args: any[]) => {
-          try {
-            const nextPg = origVal.apply(target, args)
-            return wrapQueryBuilder(nextPg, () => {
-              const fb = fallbackRunner()
-              if (fb && typeof fb[prop] === 'function') {
-                return fb[prop](...args)
-              }
-              return fb
-            })
-          } catch (err: any) {
-            console.warn('Postgres method error:', err?.message || err)
-            markDbDegraded()
-            const fb = fallbackRunner()
-            if (fb && typeof fb[prop] === 'function') {
-              return fb[prop](...args)
-            }
-            return fb
-          }
-        }
-      }
-
-      return origVal
-    },
-  })
-}
-
-export const db: any = new Proxy(
-  {},
-  {
-    get(_target, prop: string) {
-      if (!drizzlePgInstance || isDbDegraded) {
-        return (inMemoryDb as any)[prop]
-      }
-
-      const origPgMethod = (drizzlePgInstance as any)[prop]
-      if (typeof origPgMethod === 'function') {
-        return (...args: any[]) => {
-          if (isDbDegraded) {
-            return ((inMemoryDb as any)[prop])(...args)
-          }
-          try {
-            const pgResult = origPgMethod.apply(drizzlePgInstance, args)
-            return wrapQueryBuilder(pgResult, () => ((inMemoryDb as any)[prop])(...args))
-          } catch (err: any) {
-            console.warn(`Postgres synchronous error (${prop}):`, err?.message || err)
-            markDbDegraded()
-            return ((inMemoryDb as any)[prop])(...args)
-          }
-        }
-      }
-
-      return (inMemoryDb as any)[prop]
-    },
-  }
-)
+export const db: any = drizzlePgInstance || inMemoryDb
 
 export const pool = {
   query: async (queryText: any, params?: any[]) => {
-    if (isDbDegraded || !rawPool) {
+    if (!rawPool) {
       return { rows: [], rowCount: 0 }
     }
-    try {
-      return await rawPool.query(queryText, params)
-    } catch (err: any) {
-      console.warn('Postgres pool query warning (resilient mode active):', err?.message || err)
-      markDbDegraded()
-      return { rows: [], rowCount: 0 }
-    }
+    return await rawPool.query(queryText, params)
   },
   on: (_event: string, _cb: any) => {},
   end: () => rawPool?.end(),
 }
 
-// Ensure essential schema columns exist on production DB
+// Ensure essential schema tables & columns exist on production Postgres DB
 let columnsEnsured = false
+let ensureSchemaPromise: Promise<void> | null = null
+
 export async function ensureDbSchema() {
   if (columnsEnsured) return
+  if (ensureSchemaPromise) return ensureSchemaPromise
 
-  // Always pre-load in-memory store so default shop and settings are available immediately
-  loadInitialData()
+  ensureSchemaPromise = (async () => {
+    if (!rawPool) {
+      loadInitialData()
+      columnsEnsured = true
+      return
+    }
 
-  if (rawPool) {
     const queries = [
       `CREATE TABLE IF NOT EXISTS "shops" (
         "id" text PRIMARY KEY,
@@ -610,7 +516,7 @@ export async function ensureDbSchema() {
         "name" text NOT NULL,
         "description" text,
         "logoUrl" text,
-        "approved" boolean NOT NULL DEFAULT true,
+        "approved" boolean NOT NULL DEFAULT false,
         "slug" text NOT NULL UNIQUE,
         "cardLast4" text NOT NULL DEFAULT '3587',
         "cardNumber" text NOT NULL DEFAULT '9860350123453587',
@@ -621,8 +527,15 @@ export async function ensureDbSchema() {
         "telegramChannelId" text,
         "userbotSession" text,
         "tier" text NOT NULL DEFAULT 'free',
+        "theme" text NOT NULL DEFAULT 'cyber_blue',
         "createdAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+      `ALTER TABLE "shops" ADD COLUMN IF NOT EXISTS "description" text;`,
+      `ALTER TABLE "shops" ADD COLUMN IF NOT EXISTS "logoUrl" text;`,
+      `ALTER TABLE "shops" ADD COLUMN IF NOT EXISTS "returnUrl" text;`,
+      `ALTER TABLE "shops" ADD COLUMN IF NOT EXISTS "theme" text NOT NULL DEFAULT 'cyber_blue';`,
+      `ALTER TABLE "shops" ADD COLUMN IF NOT EXISTS "tier" text NOT NULL DEFAULT 'free';`,
+
       `CREATE TABLE IF NOT EXISTS "payments" (
         "id" text PRIMARY KEY,
         "shopId" text NOT NULL,
@@ -639,6 +552,13 @@ export async function ensureDbSchema() {
         "sourceMessage" text,
         "createdAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "multiplier" integer NOT NULL DEFAULT 1;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "isTest" boolean DEFAULT false;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "returnUrl" text;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "webhookUrl" text;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "matchedAt" timestamp;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sourceMessage" text;`,
+
       `CREATE TABLE IF NOT EXISTS "auth_sessions" (
         "token" text PRIMARY KEY,
         "userId" text NOT NULL,
@@ -648,11 +568,139 @@ export async function ensureDbSchema() {
         "createdAt" timestamp NOT NULL DEFAULT NOW(),
         "expiresAt" timestamp NOT NULL
       );`,
+
+      `CREATE TABLE IF NOT EXISTS "user_profiles" (
+        "telegramId" text PRIMARY KEY,
+        "termsAccepted" boolean NOT NULL DEFAULT false,
+        "tier" text NOT NULL DEFAULT 'free',
+        "premiumEndsAt" timestamp,
+        "acceptedAt" timestamp,
+        "referredBy" text,
+        "referralCount" integer NOT NULL DEFAULT 0,
+        "rewardedDays" integer NOT NULL DEFAULT 0,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "store_api_keys" (
+        "id" text PRIMARY KEY,
+        "shopId" text NOT NULL,
+        "userId" text NOT NULL,
+        "key" text NOT NULL UNIQUE,
+        "secret" text NOT NULL,
+        "active" boolean NOT NULL DEFAULT true,
+        "lastUsedAt" timestamp,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "delivery_logs" (
+        "id" text PRIMARY KEY,
+        "paymentId" text NOT NULL,
+        "target" text NOT NULL,
+        "status" text NOT NULL,
+        "response" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "webhook_endpoints" (
+        "id" text PRIMARY KEY,
+        "userId" text NOT NULL,
+        "url" text NOT NULL,
+        "secret" text NOT NULL,
+        "active" boolean NOT NULL DEFAULT true,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "channel_endpoints" (
+        "id" text PRIMARY KEY,
+        "shopId" text NOT NULL,
+        "userId" text NOT NULL,
+        "channelId" text NOT NULL,
+        "active" boolean NOT NULL DEFAULT true,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "userbot_connections" (
+        "id" text PRIMARY KEY,
+        "shopId" text NOT NULL,
+        "userId" text NOT NULL,
+        "sessionString" text NOT NULL,
+        "chatId" text,
+        "status" text NOT NULL DEFAULT 'connecting',
+        "lastEventAt" timestamp,
+        "error" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW(),
+        "updatedAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "subscriptions" (
+        "id" text PRIMARY KEY,
+        "shopId" text NOT NULL,
+        "userId" text NOT NULL,
+        "plan" text NOT NULL,
+        "quantity" integer NOT NULL DEFAULT 1,
+        "totalPrice" integer NOT NULL,
+        "expiresAt" timestamp,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "audit_logs" (
+        "id" text PRIMARY KEY,
+        "userId" text NOT NULL,
+        "action" text NOT NULL,
+        "resourceType" text,
+        "resourceId" text,
+        "details" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "fundraisers" (
+        "id" text PRIMARY KEY,
+        "shopId" text NOT NULL,
+        "userId" text NOT NULL,
+        "title" text NOT NULL,
+        "description" text,
+        "goalAmount" integer NOT NULL DEFAULT 0,
+        "collectedAmount" integer NOT NULL DEFAULT 0,
+        "donorCount" integer NOT NULL DEFAULT 0,
+        "active" boolean NOT NULL DEFAULT true,
+        "createdAt" timestamp NOT NULL DEFAULT NOW(),
+        "updatedAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "donations" (
+        "id" text PRIMARY KEY,
+        "fundraiserId" text NOT NULL,
+        "donorTempId" text NOT NULL,
+        "donorName" text NOT NULL,
+        "amount" integer NOT NULL,
+        "comment" text,
+        "status" text NOT NULL DEFAULT 'pending',
+        "paymentId" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
       `CREATE TABLE IF NOT EXISTS "system_settings" (
         "key" text PRIMARY KEY,
         "value" text NOT NULL,
         "updatedAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+
+      `CREATE TABLE IF NOT EXISTS "system_configs" (
+        "key" text PRIMARY KEY,
+        "value" text NOT NULL,
+        "updatedAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
+      `CREATE TABLE IF NOT EXISTS "mandatory_channels" (
+        "id" text PRIMARY KEY,
+        "name" text NOT NULL,
+        "channelId" text NOT NULL,
+        "inviteUrl" text NOT NULL,
+        "type" text NOT NULL DEFAULT 'channel',
+        "active" boolean NOT NULL DEFAULT true,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
       `CREATE TABLE IF NOT EXISTS "system_tariffs" (
         "id" text PRIMARY KEY,
         "name" text NOT NULL,
@@ -667,6 +715,7 @@ export async function ensureDbSchema() {
         "createdAt" timestamp NOT NULL DEFAULT NOW(),
         "updatedAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+
       `CREATE TABLE IF NOT EXISTS "system_roles" (
         "id" text PRIMARY KEY,
         "telegramId" text NOT NULL,
@@ -674,10 +723,49 @@ export async function ensureDbSchema() {
         "addedBy" text,
         "createdAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+
+      `CREATE TABLE IF NOT EXISTS "paid_access_rooms" (
+        "id" text PRIMARY KEY,
+        "shopId" text,
+        "title" text NOT NULL,
+        "chatId" text NOT NULL,
+        "type" text NOT NULL DEFAULT 'group',
+        "mode" text NOT NULL DEFAULT 'write_permission',
+        "hourlyPrice" integer NOT NULL DEFAULT 5000,
+        "dailyPrice" integer NOT NULL DEFAULT 15000,
+        "weeklyPrice" integer NOT NULL DEFAULT 50000,
+        "monthlyPrice" integer NOT NULL DEFAULT 120000,
+        "currency" text NOT NULL DEFAULT 'UZS',
+        "paymentType" text NOT NULL DEFAULT 'auto',
+        "manualCardNumber" text,
+        "manualCardOwner" text,
+        "manualInstructions" text,
+        "active" boolean NOT NULL DEFAULT true,
+        "welcomeMessage" text,
+        "ownerTelegramId" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW(),
+        "updatedAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
       `ALTER TABLE "paid_access_rooms" ADD COLUMN IF NOT EXISTS "paymentType" text NOT NULL DEFAULT 'auto';`,
       `ALTER TABLE "paid_access_rooms" ADD COLUMN IF NOT EXISTS "manualCardNumber" text;`,
       `ALTER TABLE "paid_access_rooms" ADD COLUMN IF NOT EXISTS "manualCardOwner" text;`,
       `ALTER TABLE "paid_access_rooms" ADD COLUMN IF NOT EXISTS "manualInstructions" text;`,
+
+      `CREATE TABLE IF NOT EXISTS "paid_access_members" (
+        "id" text PRIMARY KEY,
+        "roomId" text NOT NULL,
+        "userId" text NOT NULL,
+        "username" text,
+        "fullName" text,
+        "plan" text NOT NULL DEFAULT 'month',
+        "amountPaid" integer NOT NULL DEFAULT 0,
+        "status" text NOT NULL DEFAULT 'active',
+        "startsAt" timestamp NOT NULL DEFAULT NOW(),
+        "expiresAt" timestamp NOT NULL,
+        "paymentId" text,
+        "createdAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
+
       `CREATE TABLE IF NOT EXISTS "manual_payment_requests" (
         "id" text PRIMARY KEY,
         "roomId" text NOT NULL,
@@ -693,16 +781,40 @@ export async function ensureDbSchema() {
         "createdAt" timestamp NOT NULL DEFAULT NOW(),
         "updatedAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+
+      `CREATE TABLE IF NOT EXISTS "business_connections" (
+        "id" text PRIMARY KEY,
+        "userId" text NOT NULL,
+        "userChatId" text NOT NULL,
+        "canReply" boolean NOT NULL DEFAULT true,
+        "isEnabled" boolean NOT NULL DEFAULT true,
+        "username" text,
+        "firstName" text,
+        "connectedAt" timestamp NOT NULL DEFAULT NOW(),
+        "updatedAt" timestamp NOT NULL DEFAULT NOW()
+      );`,
     ]
 
+    let succeeded = 0
     for (const q of queries) {
       try {
         await rawPool.query(q)
+        succeeded++
       } catch (err: any) {
         console.warn('DB schema query warning:', err?.message || err)
       }
     }
-  }
 
-  columnsEnsured = true
+    if (succeeded > 0) {
+      columnsEnsured = true
+    }
+  })()
+
+  try {
+    await ensureSchemaPromise
+  } finally {
+    if (!columnsEnsured) {
+      ensureSchemaPromise = null
+    }
+  }
 }

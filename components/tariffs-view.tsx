@@ -22,7 +22,6 @@ import {
   Home,
 } from 'lucide-react'
 import Link from 'next/link'
-import { AdBanner, NativeAdBar } from '@/components/ad-banner'
 
 interface TariffItem {
   id: string

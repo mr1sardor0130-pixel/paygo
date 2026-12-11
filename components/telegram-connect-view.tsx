@@ -2,7 +2,6 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { AdBanner } from '@/components/ad-banner'
 import {
   ShieldCheck,
   KeyRound,

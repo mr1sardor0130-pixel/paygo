@@ -2,7 +2,6 @@ import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import Script from 'next/script'
 import './globals.css'
-import { AdBanner } from '@/components/ad-banner'
 
 export const metadata: Metadata = {
   title: 'PayGo V0 — HUMO To‘lov Avtomatlashtirish Tizimi & Telegram Bot CRM',
@@ -97,46 +96,7 @@ export default function RootLayout({
   return (
     <html lang="uz" className="bg-background">
       <head>
-        <meta name="e883203ca759061446a63b06aea59b25fae43647" content="e883203ca759061446a63b06aea59b25fae43647" />
-        <meta name="e883203ca759061446a6" content="e883203ca759061446a6" />
         <Script src="https://telegram.org/js/telegram-web-app.js?56" strategy="beforeInteractive" />
-        <script type="text/javascript" src="https://sorrowfulpsychology.com/bt3.VF0/Pf3PpXv/b/mVVWJ_ZdDo0B3ZN/DUYGztNsDTQSxeLKTec/0vNJj-MI0RNIDoUJ" async></script>
-        <Script id="hilltop-prizefamily-ad" strategy="afterInteractive">
-          {`
-            (function(sgxn){
-            var d = document,
-                s = d.createElement('script'),
-                l = d.currentScript || d.scripts[d.scripts.length - 1];
-            s.settings = sgxn || {};
-            s.src = "//prizefamily.com/biXPV/s.dvGZlH0qYzWxc_/jeamZ9VuYZdU/lokUP/TVcj0rNAj/MA0JOIDRk/tFNPzaQL2DMpz/QF5OMKwO";
-            s.async = true;
-            s.referrerPolicy = 'no-referrer-when-downgrade';
-            if (l && l.parentNode) {
-              l.parentNode.insertBefore(s, l);
-            } else if (d.head) {
-              d.head.appendChild(s);
-            }
-            })({});
-          `}
-        </Script>
-        <Script id="hilltop-prizefamily-ad-2" strategy="afterInteractive">
-          {`
-            (function(jnkg){
-            var d = document,
-                s = d.createElement('script'),
-                l = d.currentScript || d.scripts[d.scripts.length - 1];
-            s.settings = jnkg || {};
-            s.src = "//prizefamily.com/b/X/V.sKdIGulf0SYvWdcq/NeemF9juWZZUaluk/PJTDcz0VNTjyYq0fN/DpU/t/N/zPQo2ZNLjqQX0JOlQE";
-            s.async = true;
-            s.referrerPolicy = 'no-referrer-when-downgrade';
-            if (l && l.parentNode) {
-              l.parentNode.insertBefore(s, l);
-            } else if (d.head) {
-              d.head.appendChild(s);
-            }
-            })({});
-          `}
-        </Script>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

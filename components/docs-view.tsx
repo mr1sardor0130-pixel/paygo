@@ -17,7 +17,6 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react'
-import { AdBanner, NativeAdBar } from '@/components/ad-banner'
 
 export function DocsView() {
   const [copied, setCopied] = useState<string | null>(null)

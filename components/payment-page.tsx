@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Clock3,
   Copy,
@@ -44,7 +44,6 @@ import {
 import Link from 'next/link'
 import { HumoLogo, UzcardLogo, PayGoLogo, PaymeLogo, ClickLogo, UzumBankLogo } from '@/components/brand-logos'
 import { PAYMENT_THEMES, PaymentTheme, getPaymentTheme, DEFAULT_THEME_ID } from '@/lib/payment-themes'
-import { AdBanner, NativeAdBar } from '@/components/ad-banner'
 
 type PaymentData = {
   id: string
@@ -71,6 +70,7 @@ type PaymentData = {
     accountOwner: string
     logoUrl?: string | null
     tier?: string
+    theme?: string
   }
 }
 
@@ -104,6 +104,8 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
   const [isOwnerPreview, setIsOwnerPreview] = useState(false)
   const [appRedirectToast, setAppRedirectToast] = useState<string | null>(null)
 
+  const hasLoadedRef = useRef(false)
+
   // Load theme from shop configuration, URL parameters, or fallback to standard design
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -126,7 +128,7 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
         setCurrentThemeId(DEFAULT_THEME_ID)
       }
     }
-  }, [data])
+  }, [data?.shop?.theme])
 
   const currentTheme = getPaymentTheme(currentThemeId)
 
@@ -186,27 +188,30 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
   // Fetch payment data
   const fetchPayment = async () => {
     try {
-      const res = await fetch(`/api/pay/${paymentId}`)
+      const res = await fetch(`/api/pay/${paymentId}`, { cache: 'no-store' })
       if (res.ok) {
         const json: PaymentData = await res.json()
-        setData(json)
-        setFetchError(null)
-        if (json.expiresAt) {
-          const diff = Math.max(
-            0,
-            Math.floor((new Date(json.expiresAt).getTime() - Date.now()) / 1000)
-          )
-          setSeconds(diff)
+        if (json && json.id === paymentId) {
+          hasLoadedRef.current = true
+          setData(json)
+          setFetchError(null)
+          if (json.expiresAt) {
+            const diff = Math.max(
+              0,
+              Math.floor((new Date(json.expiresAt).getTime() - Date.now()) / 1000)
+            )
+            setSeconds(diff)
+          }
         }
       } else {
         const errJson = await res.json().catch(() => ({}))
-        if (!data) {
+        if (!hasLoadedRef.current) {
           setFetchError(errJson.error === 'payment_not_found' ? 'To‘lov topilmadi' : (errJson.error || 'Yuklab bo‘lmadi'))
         }
       }
     } catch (err) {
       console.warn('Payment fetch error:', err)
-      if (!data) {
+      if (!hasLoadedRef.current) {
         setFetchError('Server bilan aloqa uzildi')
       }
     } finally {

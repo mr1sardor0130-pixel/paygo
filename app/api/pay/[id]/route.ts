@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { db, ensureDbSchema } from '@/lib/db'
-import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings } from '@/lib/db/schema'
-import { eq, or, and, sql } from 'drizzle-orm'
+import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings, userProfiles, systemTariffs } from '@/lib/db/schema'
+import { eq, or, desc, sql } from 'drizzle-orm'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
 
 export const runtime = 'nodejs'
@@ -11,7 +11,8 @@ export const dynamic = 'force-dynamic'
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-worker-secret, x-telegram-user-id',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-worker-secret, x-telegram-user-id',
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
 }
 
 export async function OPTIONS() {
@@ -45,7 +46,7 @@ function resolveReturnUrl(paymentReturnUrl?: string | null, shopReturnUrl?: stri
 }
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -57,46 +58,39 @@ export async function GET(
       .where(eq(payments.id, id))
       .limit(1)
 
-    let payment = paymentRows[0]
-
-    // If payment record not found, auto-recover it so the checkout screen NEVER disappears or fails!
+    const payment = paymentRows[0]
     if (!payment) {
-      const url = new URL(request.url)
-      const queryAmount = Number(url.searchParams.get('amount') || '')
-      const recoveredAmount = Number.isFinite(queryAmount) && queryAmount >= 100 ? queryAmount : 15000
-
-      const autoPayment = {
-        id,
-        shopId: '00fa5a68-ba46-4c07-8132-32078e0ad987',
-        userId: 'guest-merchant',
-        amount: recoveredAmount,
-        currency: 'UZS',
-        status: 'pending',
-        isTest: true,
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000), // 60 minutes
-        returnUrl: null,
-        webhookUrl: null,
-        sourceMessage: 'Avto-tiklangan to‘lov',
-        createdAt: new Date(),
-      }
-
-      try {
-        await db.insert(payments).values(autoPayment)
-      } catch (err) {
-        console.warn('Auto-recover payment insert error:', err)
-      }
-      payment = autoPayment as any
+      return NextResponse.json(
+        { error: 'payment_not_found', message: 'Ushbu to‘lov topilmadi' },
+        { status: 404, headers: CORS_HEADERS }
+      )
     }
 
-    let shop = null
-    if (payment.shopId) {
+    let shop: any = null
+    if (payment.shopId === 'system_tariff') {
+      const tariffRows = await db.select().from(systemTariffs).where(eq(systemTariffs.active, true)).limit(1)
+      const matchedTariff = tariffRows[0]
+      shop = {
+        id: 'system_tariff',
+        name: 'PayGo Tariflar',
+        cardNumber: matchedTariff?.cardNumber || '9860350123453587',
+        cardLast4: (matchedTariff?.cardNumber || '9860350123453587').slice(-4),
+        cardBank: matchedTariff?.cardBank || 'HUMOCARD',
+        accountOwner: matchedTariff?.cardOwner || 'PayGo Official',
+        logoUrl: null,
+        tier: 'premium',
+        theme: 'cyber_blue',
+        returnUrl: null,
+        webhookUrl: null,
+        userId: payment.userId,
+      }
+    } else if (payment.shopId) {
       const shopRows = await db
         .select()
         .from(shops)
         .where(
           or(
             eq(shops.id, payment.shopId),
-            eq(shops.userId, payment.shopId),
             eq(shops.slug, payment.shopId)
           )
         )
@@ -104,19 +98,15 @@ export async function GET(
       shop = shopRows[0] || null
     }
 
-    if (!shop && payment.userId) {
+    // Only look up by userId if payment had no shopId at all (never switch to another shop if shopId was explicitly recorded)
+    if (!shop && !payment.shopId && payment.userId) {
       const shopRows = await db
         .select()
         .from(shops)
         .where(eq(shops.userId, payment.userId))
+        .orderBy(desc(shops.createdAt))
         .limit(1)
       shop = shopRows[0] || null
-    }
-
-    // Fallback: if still no shop found, fetch default shop
-    if (!shop) {
-      const allShops = await db.select().from(shops).limit(1)
-      shop = allShops[0] || null
     }
 
     const isExpired =
@@ -133,7 +123,7 @@ export async function GET(
     try {
       const settingsRows = await db.select().from(systemSettings)
       const settingsMap: Record<string, string> = {}
-      settingsRows.forEach((r) => {
+      settingsRows.forEach((r: any) => {
         if (r.value) settingsMap[r.key] = r.value
       })
       if (settingsMap['paygo_official_logo'] || settingsMap['site_logo']) {
@@ -155,14 +145,15 @@ export async function GET(
 
     // Attempt to enrich with merchant user profile if available
     let merchantUser: { telegramId?: string; name?: string; tier?: string; image?: string } | null = null
-    if (shop?.userId) {
+    const ownerUserId = shop?.userId || payment.userId
+    if (ownerUserId) {
       try {
-        const profileRows = await db.select().from(userProfiles).where(eq(userProfiles.telegramId, shop.userId)).limit(1)
+        const profileRows = await db.select().from(userProfiles).where(eq(userProfiles.telegramId, ownerUserId)).limit(1)
         if (profileRows.length > 0) {
           const p = profileRows[0]
           merchantUser = {
             telegramId: p.telegramId,
-            name: shop.accountOwner || 'Foydalanuvchi',
+            name: shop?.accountOwner || 'Foydalanuvchi',
             tier: p.tier || 'free',
           }
         }
@@ -171,34 +162,37 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({
-      id: payment.id,
-      amount: payment.amount,
-      currency: payment.currency || 'UZS',
-      status,
-      isTest: Boolean(payment.isTest),
-      expiresAt: payment.expiresAt,
-      matchedAt: payment.matchedAt,
-      siteLogo,
-      brandLogos,
-      merchantUser,
-      returnUrl: resolveReturnUrl(payment.returnUrl, shop?.returnUrl, shop?.webhookUrl),
-      shop: {
-        id: shop?.id ?? 'default-shop',
-        name: shop?.name ?? 'HUMO To‘lov tizimi',
-        cardNumber,
-        cardLast4: shop?.cardLast4 ?? cardNumber.slice(-4),
-        cardBank: shop?.cardBank ?? 'HUMOCARD',
-        accountOwner: shop?.accountOwner ?? 'Hisob egasi',
-        logoUrl: shop?.logoUrl || null,
-        tier: shop?.tier || 'free',
-        theme: shop?.theme || 'cyber_blue',
+    return NextResponse.json(
+      {
+        id: payment.id,
+        amount: payment.amount,
+        currency: payment.currency || 'UZS',
+        status,
+        isTest: Boolean(payment.isTest),
+        expiresAt: payment.expiresAt,
+        matchedAt: payment.matchedAt,
+        siteLogo,
+        brandLogos,
+        merchantUser,
+        returnUrl: resolveReturnUrl(payment.returnUrl, shop?.returnUrl, shop?.webhookUrl),
+        shop: {
+          id: shop?.id ?? payment.shopId ?? 'default-shop',
+          name: shop?.name ?? 'HUMO To‘lov tizimi',
+          cardNumber,
+          cardLast4: shop?.cardLast4 ?? cardNumber.slice(-4),
+          cardBank: shop?.cardBank ?? 'HUMOCARD',
+          accountOwner: shop?.accountOwner ?? 'Hisob egasi',
+          logoUrl: shop?.logoUrl || null,
+          tier: shop?.tier || 'free',
+          theme: shop?.theme || 'cyber_blue',
+        },
       },
-    })
+      { headers: CORS_HEADERS }
+    )
   } catch (error: any) {
     return NextResponse.json(
       { error: error?.message ?? 'Server xatosi' },
-      { status: 500 }
+      { status: 500, headers: CORS_HEADERS }
     )
   }
 }
@@ -223,29 +217,12 @@ export async function POST(
       .where(eq(payments.id, id))
       .limit(1)
 
-    let payment = paymentRows[0]
-
+    const payment = paymentRows[0]
     if (!payment) {
-      const autoPayment = {
-        id,
-        shopId: '00fa5a68-ba46-4c07-8132-32078e0ad987',
-        userId: 'guest-merchant',
-        amount: 15000,
-        currency: 'UZS',
-        status: 'pending',
-        isTest: true,
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        returnUrl: null,
-        webhookUrl: null,
-        sourceMessage: 'Avto-tiklangan to‘lov',
-        createdAt: new Date(),
-      }
-      try {
-        await db.insert(payments).values(autoPayment)
-      } catch (e) {
-        console.warn('Auto-recover payment error:', e)
-      }
-      payment = autoPayment as any
+      return NextResponse.json(
+        { error: 'payment_not_found', message: 'Ushbu to‘lov topilmadi' },
+        { status: 404, headers: CORS_HEADERS }
+      )
     }
 
     // Support extending payment time

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { db, ensureDbSchema } from '@/lib/db'
-import { payments, shops, authSessions } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
+import { payments, shops, authSessions, storeApiKeys } from '@/lib/db/schema'
+import { eq, or, desc } from 'drizzle-orm'
 import { getSystemConfig } from '@/lib/admin'
 
 export const dynamic = 'force-dynamic'
@@ -11,7 +11,7 @@ export const runtime = 'nodejs'
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-telegram-user-id, x-shop-slug, x-worker-secret',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-telegram-user-id, x-shop-slug, x-worker-secret',
 }
 
 export async function OPTIONS() {
@@ -21,7 +21,7 @@ export async function OPTIONS() {
 async function resolveUser(request: Request) {
   await ensureDbSchema()
   const token = request.headers.get('authorization')?.replace('Bearer ', '').trim() || ''
-  const telegramHeader = request.headers.get('x-telegram-user-id') || ''
+  const telegramHeader = (request.headers.get('x-telegram-user-id') || '').trim()
 
   if (token) {
     const rows = await db.select().from(authSessions).where(eq(authSessions.token, token)).limit(1)
@@ -48,70 +48,159 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
       body = await request.json().catch(() => ({}))
     }
 
+    // Resolve API Key if provided (x-api-key header or query/body)
+    const apiKey = (
+      request.headers.get('x-api-key') ||
+      searchParams.get('apiKey') ||
+      searchParams.get('api_key') ||
+      body.apiKey ||
+      body.api_key ||
+      ''
+    ).trim()
+
+    let apiKeyRecord: any = null
+    if (apiKey) {
+      const keyRows = await db.select().from(storeApiKeys).where(eq(storeApiKeys.key, apiKey)).limit(1)
+      if (!keyRows.length || !keyRows[0].active) {
+        return NextResponse.json(
+          { ok: false, error: 'invalid_api_key', message: 'API kalit noto‘g‘ri yoki faol emas' },
+          { status: 403, headers: CORS_HEADERS }
+        )
+      }
+      apiKeyRecord = keyRows[0]
+      db.update(storeApiKeys)
+        .set({ lastUsedAt: new Date() })
+        .where(eq(storeApiKeys.id, apiKeyRecord.id))
+        .catch(() => {})
+    }
+
     const user = await resolveUser(request)
 
-    // Parse amount: support both searchParams and body keys
-    const amountVal = searchParams.get('amount') || body.amount
-    let rawAmount = 15000
-    if (amountVal !== undefined && amountVal !== null) {
-      if (typeof amountVal === 'number') {
-        rawAmount = amountVal
+    // Parse amount strictly
+    const amountRaw = searchParams.get('amount') ?? body.amount
+    const hasAmount = amountRaw !== undefined && amountRaw !== null && String(amountRaw).trim() !== ''
+    let parsedAmount = 0
+    if (hasAmount) {
+      if (typeof amountRaw === 'number') {
+        parsedAmount = Math.round(amountRaw)
       } else {
-        rawAmount = Number(String(amountVal).replace(/\D/g, ''))
+        parsedAmount = Number(String(amountRaw).replace(/\D/g, ''))
       }
     }
-    // Support minimum 100 UZS (for test payments or small transactions)
-    const amount = Number.isFinite(rawAmount) && rawAmount >= 100 ? Math.min(rawAmount, 500000000) : 15000
+
+    if (method === 'POST' || hasAmount) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 100 || parsedAmount > 500000000) {
+        return NextResponse.json(
+          { ok: false, error: 'invalid_amount', message: 'To‘lov summasi 100 UZS dan 500,000,000 UZS gacha bo‘lishi kerak' },
+          { status: 400, headers: CORS_HEADERS }
+        )
+      }
+    }
+    const amount = hasAmount ? parsedAmount : 15000
 
     // Check if test payment
-    const isTestVal = searchParams.get('isTest') || searchParams.get('test') || body.isTest || body.test
+    const isTestVal = searchParams.get('isTest') ?? searchParams.get('test') ?? body.isTest ?? body.test
     const isTest = isTestVal === 'true' || isTestVal === true || isTestVal === '1' || amount <= 500
 
-    // Parse IDs and keys
-    const shopIdRequested = searchParams.get('shopId') || searchParams.get('shop_id') || body.shopId || body.shop_id || ''
-    const shopSlugHeader = request.headers.get('x-shop-slug') || searchParams.get('shopSlug') || body.shopSlug || ''
+    // Parse shop identifiers
+    const shopIdRequested = String(
+      searchParams.get('shopId') || searchParams.get('shop_id') || body.shopId || body.shop_id || ''
+    ).trim()
+    const shopSlugRequested = String(
+      request.headers.get('x-shop-slug') || searchParams.get('shopSlug') || searchParams.get('shop_slug') || body.shopSlug || body.shop_slug || ''
+    ).trim()
 
-    let shop = null
+    let shop: any = null
 
-    // Resolve Shop by shopId or shopSlug if provided
     if (shopIdRequested) {
-      const found = await db.select().from(shops).where(eq(shops.id, shopIdRequested)).limit(1)
-      if (found.length > 0) shop = found[0]
+      const found = await db
+        .select()
+        .from(shops)
+        .where(or(eq(shops.id, shopIdRequested), eq(shops.slug, shopIdRequested)))
+        .limit(1)
+      if (!found.length) {
+        return NextResponse.json(
+          { ok: false, error: 'shop_not_found', message: 'Ko‘rsatilgan do‘kon (shopId) topilmadi' },
+          { status: 404, headers: CORS_HEADERS }
+        )
+      }
+      shop = found[0]
+      if (apiKeyRecord && shop.userId !== apiKeyRecord.userId) {
+        return NextResponse.json(
+          { ok: false, error: 'forbidden_shop', message: 'Ushbu API kalit ko‘rsatilgan do‘konga tegishli emas' },
+          { status: 403, headers: CORS_HEADERS }
+        )
+      }
+    } else if (shopSlugRequested) {
+      const found = await db.select().from(shops).where(eq(shops.slug, shopSlugRequested)).limit(1)
+      if (!found.length) {
+        return NextResponse.json(
+          { ok: false, error: 'shop_not_found', message: 'Ko‘rsatilgan do‘kon (shopSlug) topilmadi' },
+          { status: 404, headers: CORS_HEADERS }
+        )
+      }
+      shop = found[0]
+      if (apiKeyRecord && shop.userId !== apiKeyRecord.userId) {
+        return NextResponse.json(
+          { ok: false, error: 'forbidden_shop', message: 'Ushbu API kalit ko‘rsatilgan do‘konga tegishli emas' },
+          { status: 403, headers: CORS_HEADERS }
+        )
+      }
+    } else if (apiKeyRecord?.shopId) {
+      const found = await db.select().from(shops).where(eq(shops.id, apiKeyRecord.shopId)).limit(1)
+      if (!found.length) {
+        return NextResponse.json(
+          { ok: false, error: 'shop_not_found', message: 'API kalitga biriktirilgan do‘kon topilmadi' },
+          { status: 404, headers: CORS_HEADERS }
+        )
+      }
+      shop = found[0]
     }
 
-    if (!shop && shopSlugHeader) {
-      const found = await db.select().from(shops).where(eq(shops.slug, shopSlugHeader)).limit(1)
-      if (found.length > 0) shop = found[0]
-    }
+    // Resolve owner User ID deterministically
+    const requestedUserId = String(
+      searchParams.get('userId') || searchParams.get('user_id') || body.userId || body.user_id || ''
+    ).trim()
+    const userId = apiKeyRecord?.userId || user?.userId || requestedUserId || shop?.userId || ''
 
-    // Resolve User ID
-    const userId = searchParams.get('userId') || searchParams.get('user_id') || user?.userId || body.userId || (shop ? shop.userId : 'guest-merchant')
-
-    if (!shop && user?.userId) {
-      const userShops = await db.select().from(shops).where(eq(shops.userId, user.userId)).limit(1)
-      if (userShops.length > 0) shop = userShops[0]
-    }
-
-    if (!shop) {
-      const anyShops = await db.select().from(shops).limit(1)
-      if (anyShops.length > 0) {
-        shop = anyShops[0]
+    if (!shop && userId) {
+      const userShops = await db
+        .select()
+        .from(shops)
+        .where(eq(shops.userId, userId))
+        .orderBy(desc(shops.createdAt))
+        .limit(1)
+      if (userShops.length > 0) {
+        shop = userShops[0]
       } else {
+        // Create an isolated shop ONLY for this specific user (never attach another user's shop!)
         const newShopId = randomUUID()
         await db.insert(shops).values({
           id: newShopId,
           userId,
           name: 'PayGo Asosiy Do‘kon',
-          slug: `shop-${userId.slice(-6)}`,
+          slug: `shop-${userId.slice(-6)}-${Date.now().toString().slice(-4)}`,
           cardNumber: '9860350123453587',
           cardLast4: '3587',
           cardBank: 'HUMOCARD',
           accountOwner: 'Hisob egasi',
+          theme: 'cyber_blue',
           approved: true,
         })
         const created = await db.select().from(shops).where(eq(shops.id, newShopId)).limit(1)
         shop = created[0]
       }
+    }
+
+    if (!shop || !userId) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'shop_or_user_required',
+          message: 'Do‘kon aniqlanmadi: shopId, shopSlug, x-api-key yoki userId yuboring',
+        },
+        { status: 400, headers: CORS_HEADERS }
+      )
     }
 
     const defaultExpiryConfig = await getSystemConfig('payment_expiry_minutes', '15')
@@ -125,14 +214,23 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
     const orderId = searchParams.get('merchantOrderId') || searchParams.get('orderId') || searchParams.get('order_id') || body.orderId || body.order_id || null
     const description = searchParams.get('description') || searchParams.get('comment') || body.description || body.comment || null
     const returnUrl = searchParams.get('returnUrl') || searchParams.get('return_url') || body.returnUrl || body.return_url || null
-    const webhookUrl = searchParams.get('webhookUrl') || searchParams.get('webhook_url') || body.webhookUrl || body.webhook_url || null
+    const webhookUrl =
+      searchParams.get('webhookUrl') ||
+      searchParams.get('webhook_url') ||
+      searchParams.get('callbackUrl') ||
+      searchParams.get('callback_url') ||
+      body.webhookUrl ||
+      body.webhook_url ||
+      body.callbackUrl ||
+      body.callback_url ||
+      null
 
     const sourceMessage = orderId ? `Buyurtma: #${orderId}${description ? ` - ${description}` : ''}` : null
 
     await db.insert(payments).values({
       id: paymentId,
       shopId: shop.id,
-      userId,
+      userId: shop.userId || userId,
       amount,
       currency: 'UZS',
       status: 'pending',
@@ -192,6 +290,7 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
           cardNumber: shop.cardNumber,
           cardOwner: shop.accountOwner || 'HUMO hisob egasi',
           cardBank: shop.cardBank || 'HUMOCARD',
+          theme: shop.theme || 'cyber_blue',
         },
       },
       { headers: CORS_HEADERS }

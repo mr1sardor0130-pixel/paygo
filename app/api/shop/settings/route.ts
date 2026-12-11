@@ -61,12 +61,13 @@ export async function GET(request: Request) {
 
 // POST: Update shop info, create new shop, delete shop or test webhook / channel
 export async function POST(request: Request) {
+  await ensureDbSchema()
   let body: any = {}
   try {
     body = await request.json()
   } catch {}
 
-  const user = await resolveUser(request, body.userId)
+  const user = await resolveUser(request)
   if (!user) {
     return NextResponse.json({ error: 'Avtorizatsiyadan o‘tilmagan' }, { status: 401 })
   }

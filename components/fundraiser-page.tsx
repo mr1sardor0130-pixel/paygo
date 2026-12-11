@@ -4,7 +4,6 @@ import React, { useState, useEffect } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Heart, CreditCard, Copy, Check, Users, Target, Sparkles, ShieldCheck, ArrowRight, Clock, MessageSquare, ExternalLink, RefreshCw } from 'lucide-react'
 import { HumoLogo, UzcardLogo, PaymentAppButtons, AcceptedBrandsBar } from '@/components/brand-logos'
-import { AdBanner, NativeAdBar } from '@/components/ad-banner'
 
 interface FundraiserPageProps {
   fundraiserId: string
