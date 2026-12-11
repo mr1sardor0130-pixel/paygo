@@ -5181,22 +5181,31 @@ export async function POST(request: Request) {
 
     await send(token, chatId, `🧪 <b>Webhook Sinov Simulyatsiyasi:</b>\n\n📍 URL: <code>${myShop.webhookUrl}</code>\n\nTest to‘lov payload yuborilmoqda...`)
 
-    const secretKey = myShop.apiSecret || process.env.PAYBOT_WORKER_SECRET || 'secret'
+    const secretKey = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
+    const testPayId = `pay_test_${randomUUID().slice(0, 8)}`
     const testEvent = {
       eventId: `evt_${randomUUID().slice(0, 8)}`,
+      event: 'payment.paid',
       type: 'payment.paid',
       createdAt: new Date().toISOString(),
+      shop: {
+        id: myShop.id,
+        name: myShop.name,
+        cardNumber: myShop.cardNumber,
+        cardOwner: myShop.accountOwner || 'Hisob egasi',
+      },
       payment: {
-        id: `pay_test_${randomUUID().slice(0, 8)}`,
+        id: testPayId,
         shopId: myShop.id,
         userId: userIdStr,
         amount: 100000,
         currency: 'UZS',
         status: 'paid',
+        cardLast4: myShop.cardLast4 || '3587',
         isTest: true,
+        matchedAt: new Date().toISOString(),
       },
-      shopName: myShop.name,
-      cardLast4: myShop.cardLast4 || '3587',
+      signature: signPayload(JSON.stringify({ id: testPayId, amount: 100000 }), secretKey),
     }
 
     try {
@@ -5204,11 +5213,12 @@ export async function POST(request: Request) {
       if (whResult.success || whResult.ok) {
         await send(token, chatId, `✅ <b>Webhook Test Muvaffaqiyatli!</b>\n\n` +
           `• HTTP Status: <code>${whResult.statusCode || whResult.status} OK</code>\n` +
+          `• Javob: <code>${String(whResult.response || 'OK').slice(0, 180)}</code>\n` +
           `• Serveringiz to‘lov xabarnomasini qabul qildi va to‘g‘ri javob qaytardi. 🚀`)
       } else {
         await send(token, chatId, `❌ <b>Webhook Testda Xatolik:</b>\n\n` +
           `• HTTP Status: <code>${whResult.statusCode || whResult.status || 'Ulanib bo‘lmadi'}</code>\n` +
-          `• Xato: <code>${whResult.error || whResult.response || 'Server javob bermadi'}</code>\n\n` +
+          `• Xato: <code>${String(whResult.error || whResult.response || 'Server javob bermadi').slice(0, 220)}</code>\n\n` +
           `Iltimos, serveringizda ushbu URL ochiq va tayyor ekanligini tekshiring: <code>${myShop.webhookUrl}</code>`)
       }
     } catch (err: any) {

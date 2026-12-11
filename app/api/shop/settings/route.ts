@@ -243,8 +243,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Webhook URL kiritilmagan' }, { status: 400 })
       }
 
+      const whSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
       const testEvent: any = {
         eventId: `test_${randomUUID().slice(0, 8)}`,
+        event: 'payment.paid',
         type: 'payment.paid',
         createdAt: new Date().toISOString(),
         shop: {
@@ -255,17 +257,19 @@ export async function POST(request: Request) {
         },
         payment: {
           id: `pay_test_${randomUUID().slice(0, 8)}`,
+          shopId: shop.id,
           amount: 15000,
           currency: 'UZS',
           status: 'paid',
           cardLast4: shop.cardLast4 || '3587',
+          isTest: true,
           matchedAt: new Date().toISOString(),
           sourceMessage: 'Karta: 9860 **** **** 3587\nSumma: +15 000.00 UZS\nVaqt: 30.08.2026',
         },
-        signature: signPayload(JSON.stringify({ test: true }), process.env.PAYBOT_WORKER_SECRET || 'secret'),
+        signature: signPayload(JSON.stringify({ test: true }), whSecret),
       }
 
-      const res = await deliverWebhook(targetUrl, process.env.PAYBOT_WORKER_SECRET || 'secret', testEvent)
+      const res = await deliverWebhook(targetUrl, whSecret, testEvent)
       return NextResponse.json({
         ok: res.ok,
         status: res.status,

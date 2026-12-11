@@ -322,10 +322,11 @@ export async function POST(
 
     const token = process.env.TELEGRAM_BOT_TOKEN
     const eventId = `evt_${randomUUID().replace(/-/g, '').slice(0, 16)}`
-    const secret = process.env.PAYBOT_WORKER_SECRET || 'secret'
+    const secret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
 
     const webhookPayload: any = {
       event: 'payment.paid',
+      type: 'payment.paid',
       eventId,
       createdAt: matchedAt.toISOString(),
       shop: {
@@ -336,10 +337,13 @@ export async function POST(
       },
       payment: {
         id: payment.id,
+        shopId: shop?.id || payment.shopId,
+        userId: payment.userId,
         amount: payment.amount,
         currency: payment.currency || 'UZS',
         status: 'paid',
         cardLast4: shop?.cardLast4 || '3587',
+        isTest: Boolean(payment.isTest),
         matchedAt: matchedAt.toISOString(),
       },
       signature: signPayload(JSON.stringify({ id: payment.id, amount: payment.amount }), secret),
@@ -349,9 +353,25 @@ export async function POST(
     const targetWebhookUrl = payment.webhookUrl || shop?.webhookUrl
     if (targetWebhookUrl) {
       try {
-        await deliverWebhook(targetWebhookUrl, secret, webhookPayload)
-      } catch (webhookErr) {
+        const whRes = await deliverWebhook(targetWebhookUrl, secret, webhookPayload)
+        await db.insert(deliveryLogs).values({
+          id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+          paymentId: payment.id,
+          target: 'webhook',
+          status: whRes.ok ? 'success' : 'failed',
+          response: `HTTP ${whRes.status} - ${whRes.response}`,
+          createdAt: new Date(),
+        })
+      } catch (webhookErr: any) {
         console.warn('Webhook delivery error:', webhookErr)
+        await db.insert(deliveryLogs).values({
+          id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+          paymentId: payment.id,
+          target: 'webhook',
+          status: 'failed',
+          response: webhookErr?.message || 'Connection failed',
+          createdAt: new Date(),
+        })
       }
     }
 

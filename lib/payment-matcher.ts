@@ -357,25 +357,12 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
           }
         }
 
-        const notifyTasks: Promise<any>[] = []
+        const targetWebhookUrl = payment.webhookUrl || shop.webhookUrl
+        const webhookSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
+        let webhookStatusLine = '⚪️ <i>O‘rnatilmagan</i>'
 
-        notifyTasks.push(
-          sendTelegramMessage(
-            shop.userId,
-            `🔔 <b>Yangi To‘lov Muvaffaqiyatli Qabul Qilindi!</b>\n\n` +
-              `🏪 <b>Do‘kon:</b> ${shop.name}\n` +
-              `💰 <b>Summa:</b> <code>${payment.amount.toLocaleString('uz-UZ')}</code> UZS\n` +
-              `💳 <b>Karta:</b> *${displayLast4} (${cardType})\n` +
-              `🤖 <b>Tizim:</b> ${provider}\n` +
-              `🆔 <b>To‘lov ID:</b> <code>${payment.id}</code>\n` +
-              `👤 <b>Mijoz Telegram ID:</b> <code>${payment.userId}</code>\n` +
-              `⏰ <b>Vaqt:</b> ${matchedAt.toLocaleString('uz-UZ')}`
-          )
-        )
-
-        if (shop.telegramChannelId) {
-          notifyTasks.push(
-            sendTelegramMessage(
+        const channelTask = shop.telegramChannelId
+          ? sendTelegramMessage(
               shop.telegramChannelId,
               `📢 <b>[${shop.name}] Yangi To‘lov Tasdiqlandi!</b>\n\n` +
                 `💰 <b>Summa:</b> <code>${payment.amount.toLocaleString('uz-UZ')} UZS</code>\n` +
@@ -385,60 +372,82 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
                 `🆔 <b>To‘lov ID:</b> <code>${payment.id}</code>\n` +
                 `⏰ <b>Vaqt:</b> ${matchedAt.toLocaleString('uz-UZ')}`
             )
-          )
-        }
+          : Promise.resolve(null)
 
-        const targetWebhookUrl = payment.webhookUrl || shop.webhookUrl
-        if (targetWebhookUrl) {
-          const eventPayload = {
-            eventId: randomUUID(),
-            type: 'payment.paid' as const,
+        const webhookTask = (async () => {
+          if (!targetWebhookUrl) return
+          const eventId = `evt_${randomUUID().replace(/-/g, '').slice(0, 16)}`
+          const eventPayload: PaymentEvent = {
+            eventId,
+            event: 'payment.paid',
+            type: 'payment.paid',
             createdAt: matchedAt.toISOString(),
+            shop: {
+              id: shop.id,
+              name: shop.name,
+              cardNumber: shop.cardNumber,
+              cardOwner: shop.accountOwner || 'Hisob egasi',
+            },
             payment: {
               id: payment.id,
               shopId: shop.id,
               userId: payment.userId,
               amount: payment.amount,
               currency: payment.currency || 'UZS',
-              status: 'paid' as const,
+              status: 'paid',
+              cardLast4: displayLast4,
               isTest: Boolean(payment.isTest),
               matchedAt: matchedAt.toISOString(),
+              sourceMessage: finalSourceMessage,
             },
             signature: signPayload(
               JSON.stringify({ id: payment.id, amount: payment.amount }),
-              process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
+              webhookSecret
             ),
           }
 
-          notifyTasks.push(
-            (async () => {
-              try {
-                const secret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
-                const result = await deliverWebhook(targetWebhookUrl, secret, eventPayload)
-                await db.insert(deliveryLogs).values({
-                  id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
-                  paymentId: payment.id,
-                  target: 'webhook',
-                  status: result.ok ? 'success' : 'failed',
-                  response: `HTTP ${result.status} - ${result.response}`,
-                  createdAt: new Date(),
-                })
-              } catch (webhookErr: any) {
-                console.error('Real webhook dispatch error:', webhookErr)
-                await db.insert(deliveryLogs).values({
-                  id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
-                  paymentId: payment.id,
-                  target: 'webhook',
-                  status: 'failed',
-                  response: webhookErr?.message || 'Connection failed',
-                  createdAt: new Date(),
-                })
-              }
-            })()
-          )
-        }
+          try {
+            const result = await deliverWebhook(targetWebhookUrl, webhookSecret, eventPayload)
+            webhookStatusLine = result.ok
+              ? `✅ Yuborildi (HTTP ${result.status})`
+              : `❌ Xatolik (HTTP ${result.status || 0} - ${String(result.response || '').slice(0, 80)})`
 
-        await Promise.allSettled(notifyTasks)
+            await db.insert(deliveryLogs).values({
+              id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+              paymentId: payment.id,
+              target: 'webhook',
+              status: result.ok ? 'success' : 'failed',
+              response: `HTTP ${result.status} - ${result.response}`,
+              createdAt: new Date(),
+            })
+          } catch (webhookErr: any) {
+            console.error('Real webhook dispatch error:', webhookErr)
+            webhookStatusLine = `❌ Xatolik (${webhookErr?.message || 'Connection failed'})`
+            await db.insert(deliveryLogs).values({
+              id: `log_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+              paymentId: payment.id,
+              target: 'webhook',
+              status: 'failed',
+              response: webhookErr?.message || 'Connection failed',
+              createdAt: new Date(),
+            })
+          }
+        })()
+
+        await Promise.allSettled([channelTask, webhookTask])
+
+        await sendTelegramMessage(
+          shop.userId,
+          `🔔 <b>Yangi To‘lov Muvaffaqiyatli Qabul Qilindi!</b>\n\n` +
+            `🏪 <b>Do‘kon:</b> ${shop.name}\n` +
+            `💰 <b>Summa:</b> <code>${payment.amount.toLocaleString('uz-UZ')}</code> UZS\n` +
+            `💳 <b>Karta:</b> *${displayLast4} (${cardType})\n` +
+            `🤖 <b>Tizim:</b> ${provider}\n` +
+            `🆔 <b>To‘lov ID:</b> <code>${payment.id}</code>\n` +
+            `👤 <b>Mijoz Telegram ID:</b> <code>${payment.userId}</code>\n` +
+            `🔗 <b>Webhook:</b> ${webhookStatusLine}\n` +
+            `⏰ <b>Vaqt:</b> ${matchedAt.toLocaleString('uz-UZ')}`
+        )
       }
     } catch (shopErr) {
       console.error('Shop payment post-processing error:', shopErr)
@@ -447,6 +456,7 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
 
   const event: PaymentEvent = {
     eventId: randomUUID(),
+    event: 'payment.paid',
     type: 'payment.paid',
     createdAt: matchedAt.toISOString(),
     payment: {
@@ -456,6 +466,7 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
       amount: payment.amount,
       currency: payment.currency || 'UZS',
       status: 'paid',
+      cardLast4,
       isTest: Boolean(payment.isTest),
       matchedAt: matchedAt.toISOString(),
     },
