@@ -5,6 +5,7 @@ import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings, 
 import { eq, or, desc, sql } from 'drizzle-orm'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
 import { syncUserbotMessagesForShop } from '@/lib/telegram-userbot'
+import { getPublicOrigin } from '@/lib/receipt-service'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -190,6 +191,10 @@ export async function GET(
       }
     }
 
+    const publicOrigin = getPublicOrigin(request)
+    const receiptUrl = publicOrigin ? `${publicOrigin}/pay/${payment.id}/receipt` : `/pay/${payment.id}/receipt`
+    const receiptPdfUrl = publicOrigin ? `${publicOrigin}/api/pay/${payment.id}/receipt?download=1` : `/api/pay/${payment.id}/receipt?download=1`
+
     return NextResponse.json(
       {
         id: payment.id,
@@ -204,6 +209,8 @@ export async function GET(
         merchantUser,
         orderInfo: payment.sourceMessage || null,
         returnUrl: resolveReturnUrl(payment.returnUrl, shop?.returnUrl, shop?.webhookUrl),
+        receiptUrl,
+        receiptPdfUrl,
         shop: {
           id: shop?.id ?? payment.shopId ?? 'default-shop',
           name: shop?.name ?? 'HUMO To‘lov tizimi',
@@ -324,6 +331,7 @@ export async function POST(
     const eventId = `evt_${randomUUID().replace(/-/g, '').slice(0, 16)}`
     const secret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
 
+    const webhookOrigin = getPublicOrigin(request) || 'https://paygo-pearl.vercel.app'
     const webhookPayload: any = {
       event: 'payment.paid',
       type: 'payment.paid',
@@ -345,6 +353,8 @@ export async function POST(
         cardLast4: shop?.cardLast4 || '3587',
         isTest: Boolean(payment.isTest),
         matchedAt: matchedAt.toISOString(),
+        receiptUrl: `${webhookOrigin}/pay/${payment.id}/receipt`,
+        receiptPdfUrl: `${webhookOrigin}/api/pay/${payment.id}/receipt?download=1`,
       },
       signature: signPayload(JSON.stringify({ id: payment.id, amount: payment.amount }), secret),
     }

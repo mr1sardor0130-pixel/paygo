@@ -39,6 +39,28 @@ export async function GET() {
           currency: 'UZS',
         }
       },
+      get_payment_receipt: {
+        method: 'GET',
+        path: '/api/v1/payments/{payment_id}/receipt?format=pdf|svg|json&download=1',
+        headers: { 'x-api-key': 'YOUR_SHOP_API_KEY' },
+        description: 'Mavjud to‘lov uchun juda kichik (~2 KB PDF yoki ~1.5 KB SVG) rasmiy chek faylini qaytaradi',
+      },
+      generate_receipt_script: {
+        method: 'POST',
+        path: '/api/v1/receipts',
+        headers: { 'x-api-key': 'YOUR_SHOP_API_KEY', 'Content-Type': 'application/json' },
+        request_body: {
+          paymentId: 'pay_f0d957352288',
+          orderId: 'pg_1797017614447_e14128',
+          amount: 1000,
+          customerName: 'Sardor',
+          customerId: '8021115446',
+          cashback: 30,
+          cardLast4: '8557',
+          format: 'pdf',
+        },
+        response: 'Binary application/pdf (~2 KB), image/svg+xml (~1.5 KB), yoki format=json bo‘lsa base64 JSON',
+      },
       webhook_notification: {
         method: 'POST',
         event: 'payment.paid',

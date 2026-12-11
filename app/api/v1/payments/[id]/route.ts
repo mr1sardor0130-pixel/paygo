@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { db, ensureDbSchema } from '@/lib/db'
-import { payments, storeApiKeys } from '@/lib/db/schema'
+import { payments } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
+import { authenticatePartnerRequest, getPublicOrigin, resolveShopForPayment } from '@/lib/receipt-service'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -11,13 +12,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   await ensureDbSchema()
-  const apiKey = request.headers.get('x-api-key')?.trim()
-  if (!apiKey) return NextResponse.json({ error: 'missing_api_key' }, { status: 401 })
-
-  const keyRecord = await db.select().from(storeApiKeys).where(eq(storeApiKeys.key, apiKey)).limit(1)
-  if (!keyRecord.length || !keyRecord[0].active) {
-    return NextResponse.json({ error: 'invalid_api_key' }, { status: 403 })
-  }
+  const auth = await authenticatePartnerRequest(request, { allowWorkerSecret: false })
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const { id } = await params
   const rows = await db
@@ -37,11 +33,15 @@ export async function GET(
 
   if (!rows[0]) return NextResponse.json({ error: 'payment_not_found' }, { status: 404 })
   const payment = rows[0]
-  if (payment.userId !== keyRecord[0].userId) {
+  const shop = await resolveShopForPayment(payment)
+  if (payment.userId !== auth.userId && shop?.userId !== auth.userId) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 })
   }
 
   const status = payment.status === 'pending' && new Date(payment.expiresAt) < new Date() ? 'expired' : payment.status
+  const origin = getPublicOrigin(request)
+  const prefix = origin ? `${origin}` : ''
+
   return NextResponse.json({
     id: payment.id,
     shopId: payment.shopId,
@@ -50,6 +50,9 @@ export async function GET(
     status,
     expiresAt: payment.expiresAt,
     matchedAt: payment.matchedAt,
-    paymentUrl: `/pay/${payment.id}`,
+    paymentUrl: `${prefix}/pay/${payment.id}`,
+    receiptUrl: `${prefix}/pay/${payment.id}/receipt`,
+    receiptPdfUrl: `${prefix}/api/v1/payments/${payment.id}/receipt?format=pdf&download=1`,
+    receiptSvgUrl: `${prefix}/api/v1/payments/${payment.id}/receipt?format=svg`,
   })
 }

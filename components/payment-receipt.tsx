@@ -117,7 +117,7 @@ export function PaymentReceipt({ paymentId }: { paymentId: string }) {
           <span>To‘lov sahifasiga</span>
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleCopyLink}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs hover:bg-slate-50 transition"
@@ -125,12 +125,20 @@ export function PaymentReceipt({ paymentId }: { paymentId: string }) {
             <Share2 size={14} />
             <span>{copied ? 'Havola olindi!' : 'Ulashish'}</span>
           </button>
+          <a
+            href={`/api/pay/${paymentId}/receipt?download=1`}
+            download={`PayGo_Check_${paymentId}.pdf`}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-emerald-600 px-3.5 py-2 rounded-xl shadow-md shadow-emerald-500/20 hover:bg-emerald-700 transition"
+          >
+            <Download size={14} />
+            <span>PDF Yuklab olish</span>
+          </a>
           <button
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-600 px-4 py-2 rounded-xl shadow-md shadow-blue-500/20 hover:bg-blue-700 transition"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-600 px-3.5 py-2 rounded-xl shadow-md shadow-blue-500/20 hover:bg-blue-700 transition"
           >
             <Printer size={14} />
-            <span>PDF Yuklab olish / Chop etish</span>
+            <span>Chop etish</span>
           </button>
         </div>
       </div>

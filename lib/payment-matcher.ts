@@ -15,6 +15,7 @@ import { parseBankNotification } from '@/lib/telegram-humo-parser'
 import { generateReceiptPdfBuffer } from '@/lib/pdf-receipt'
 import { sendTelegramDocument, sendTelegramMessage } from '@/lib/telegram-notifier'
 import { deliverWebhook, signPayload, type PaymentEvent } from '@/lib/webhook'
+import { getPublicOrigin } from '@/lib/receipt-service'
 
 export type MatchPaymentInput = {
   amount?: number
@@ -377,6 +378,9 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
         const webhookTask = (async () => {
           if (!targetWebhookUrl) return
           const eventId = `evt_${randomUUID().replace(/-/g, '').slice(0, 16)}`
+          const publicOrigin = getPublicOrigin() || 'https://paygo-pearl.vercel.app'
+          const receiptUrl = `${publicOrigin}/pay/${payment.id}/receipt`
+          const receiptPdfUrl = `${publicOrigin}/api/pay/${payment.id}/receipt?download=1`
           const eventPayload: PaymentEvent = {
             eventId,
             event: 'payment.paid',
@@ -399,6 +403,8 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
               isTest: Boolean(payment.isTest),
               matchedAt: matchedAt.toISOString(),
               sourceMessage: finalSourceMessage,
+              receiptUrl,
+              receiptPdfUrl,
             },
             signature: signPayload(
               JSON.stringify({ id: payment.id, amount: payment.amount }),
@@ -454,6 +460,7 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
     }
   }
 
+  const fallbackOrigin = getPublicOrigin() || 'https://paygo-pearl.vercel.app'
   const event: PaymentEvent = {
     eventId: randomUUID(),
     event: 'payment.paid',
@@ -469,6 +476,8 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
       cardLast4,
       isTest: Boolean(payment.isTest),
       matchedAt: matchedAt.toISOString(),
+      receiptUrl: `${fallbackOrigin}/pay/${payment.id}/receipt`,
+      receiptPdfUrl: `${fallbackOrigin}/api/pay/${payment.id}/receipt?download=1`,
     },
   }
 

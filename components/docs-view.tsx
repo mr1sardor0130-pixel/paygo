@@ -456,6 +456,58 @@ echo json_encode(['ok' => true]);
               </p>
             </div>
 
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="px-2 py-0.5 text-xs font-bold bg-blue-500/20 text-blue-400 rounded">
+                  GET
+                </span>
+                <span className="text-sm font-mono font-bold text-white">/api/v1/payments/{'{id}'}/receipt?format=pdf|svg|json</span>
+              </div>
+              <p className="text-xs text-slate-400 mb-3">
+                Hamkor admin paneli (masalan, HugePayBot) uchun to‘lov ID bo‘yicha juda kichik chek fayli (~2 KB PDF yoki ~1.5 KB SVG) yuklab olish. Sarlavhada <code className="text-slate-300">x-api-key</code> yuboring.
+              </p>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 text-xs font-bold bg-emerald-500/20 text-emerald-400 rounded">
+                    POST
+                  </span>
+                  <span className="text-sm font-mono font-bold text-white">/api/v1/receipts</span>
+                </div>
+                <button
+                  onClick={() =>
+                    copyText(
+                      `curl -X POST https://paygo-pearl.vercel.app/api/v1/receipts \\\n  -H "Content-Type: application/json" \\\n  -H "x-api-key: YOUR_SHOP_API_KEY" \\\n  -d '{"paymentId":"pay_f0d957352288","orderId":"pg_1797017614447_e14128","amount":1000,"customerName":"Sardor","customerId":"8021115446","cashback":30,"cardLast4":"8557","format":"pdf"}' \\\n  -o chek.pdf`,
+                      'receipt-curl'
+                    )
+                  }
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition"
+                >
+                  {copied === 'receipt-curl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>cURL</span>
+                </button>
+              </div>
+              <p className="text-xs text-slate-400 mb-3">
+                Chek yaratish API skripti: to‘lov va mijoz ma’lumotlarini yuborib, bir zumda ~2 KB PDF, ~1.5 KB SVG yoki <code className="text-slate-300">base64</code> JSON olish.
+              </p>
+              <pre className="bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs font-mono text-slate-300 overflow-x-auto">
+                <code>{`POST /api/v1/receipts
+x-api-key: YOUR_SHOP_API_KEY
+{
+  "paymentId": "pay_f0d957352288",
+  "orderId": "pg_1797017614447_e14128",
+  "amount": 1000,
+  "customerName": "Sardor",
+  "customerId": "8021115446",
+  "cashback": 30,
+  "cardLast4": "8557",
+  "format": "pdf" // "pdf" (~2KB) | "svg" (~1.5KB) | "json"
+}`}</code>
+              </pre>
+            </div>
+
             {/* Error responses section */}
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
               <h2 className="text-lg font-bold text-white mb-2">REST API Xatoliklar va Javoblar Ro‘yxati</h2>

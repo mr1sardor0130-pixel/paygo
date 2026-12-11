@@ -22,6 +22,8 @@ export type PaymentEvent = {
     isTest?: boolean
     matchedAt?: string
     sourceMessage?: string
+    receiptUrl?: string
+    receiptPdfUrl?: string
   }
   signature?: string
 }
