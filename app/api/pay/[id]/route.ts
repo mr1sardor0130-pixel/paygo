@@ -4,6 +4,7 @@ import { db, ensureDbSchema } from '@/lib/db'
 import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings, userProfiles, systemTariffs } from '@/lib/db/schema'
 import { eq, or, desc, sql } from 'drizzle-orm'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
+import { syncUserbotMessagesForShop } from '@/lib/telegram-userbot'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -46,19 +47,22 @@ function resolveReturnUrl(paymentReturnUrl?: string | null, shopReturnUrl?: stri
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     await ensureDbSchema()
     const { id } = await params
-    const paymentRows = await db
+    const reqUrl = new URL(request.url)
+    const forceSync = reqUrl.searchParams.get('check') === '1' || reqUrl.searchParams.get('sync') === '1'
+
+    let paymentRows = await db
       .select()
       .from(payments)
       .where(eq(payments.id, id))
       .limit(1)
 
-    const payment = paymentRows[0]
+    let payment = paymentRows[0]
     if (!payment) {
       return NextResponse.json(
         { error: 'payment_not_found', message: 'Ushbu to‘lov topilmadi' },
@@ -109,6 +113,30 @@ export async function GET(
       shop = shopRows[0] || null
     }
 
+    // If payment is still pending & active, trigger throttled/forced serverless Userbot message sync
+    if (payment.status === 'pending' && new Date(payment.expiresAt) >= new Date()) {
+      const syncTargetUserId =
+        payment.shopId === 'system_tariff'
+          ? process.env.ADMIN_TELEGRAM_ID || '8021115446'
+          : shop?.userId || payment.userId
+
+      try {
+        const syncRes = await syncUserbotMessagesForShop({
+          userId: syncTargetUserId,
+          shopId: shop?.id || payment.shopId,
+          force: forceSync,
+        })
+        if (syncRes.matched) {
+          const refreshed = await db.select().from(payments).where(eq(payments.id, id)).limit(1)
+          if (refreshed[0]) {
+            payment = refreshed[0]
+          }
+        }
+      } catch (syncErr) {
+        console.warn('Payment GET userbot sync warning:', syncErr)
+      }
+    }
+
     const isExpired =
       payment.status === 'pending' && new Date(payment.expiresAt) < new Date()
     const status = isExpired ? 'expired' : payment.status
@@ -128,8 +156,8 @@ export async function GET(
       })
       if (settingsMap['paygo_official_logo'] || settingsMap['site_logo']) {
         const candidate = settingsMap['paygo_official_logo'] || settingsMap['site_logo']
-        if (candidate && !candidate.includes('sd8RnH9N')) {
-          siteLogo = candidate
+        if (candidate && candidate.trim()) {
+          siteLogo = candidate.trim()
         }
       }
       brandLogos = {
@@ -174,10 +202,12 @@ export async function GET(
         siteLogo,
         brandLogos,
         merchantUser,
+        orderInfo: payment.sourceMessage || null,
         returnUrl: resolveReturnUrl(payment.returnUrl, shop?.returnUrl, shop?.webhookUrl),
         shop: {
           id: shop?.id ?? payment.shopId ?? 'default-shop',
           name: shop?.name ?? 'HUMO To‘lov tizimi',
+          description: shop?.description || null,
           cardNumber,
           cardLast4: shop?.cardLast4 ?? cardNumber.slice(-4),
           cardBank: shop?.cardBank ?? 'HUMOCARD',

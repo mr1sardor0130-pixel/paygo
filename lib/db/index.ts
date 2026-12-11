@@ -213,7 +213,10 @@ function evaluateCond(cond: any, row: any): boolean {
 
     for (const chunk of cond.queryChunks) {
       if (!chunk) continue
-      if (typeof chunk === 'object') {
+      if (Array.isArray(chunk)) {
+        targetVal = chunk.map((p: any) => (p && typeof p === 'object' && 'value' in p ? p.value : p))
+        hasTargetParam = true
+      } else if (typeof chunk === 'object') {
         if ('name' in chunk && 'table' in chunk) {
           colName = chunk.name
         } else if ('value' in chunk) {
@@ -432,21 +435,32 @@ const inMemoryDb = {
     const tableName = resolveTableName(table)
     return {
       set: (updates: any) => ({
-        where: (cond: any) => ({
-          then: (resolve: (res: { rowCount: number }) => void) => {
+        where: (cond: any) => {
+          const executeUpdate = () => {
             const store = getMemoryStore()
             const list = store[tableName] || []
-            let count = 0
+            const updatedRows: any[] = []
             for (let i = 0; i < list.length; i++) {
               if (evaluateCond(cond, list[i])) {
                 list[i] = { ...list[i], ...updates }
-                count++
+                updatedRows.push(list[i])
               }
             }
             persistDataLater()
-            resolve({ rowCount: count })
-          },
-        }),
+            return updatedRows
+          }
+          return {
+            returning: () => ({
+              then: (resolve: (rows: any[]) => void) => {
+                resolve(executeUpdate())
+              },
+            }),
+            then: (resolve: (res: { rowCount: number }) => void) => {
+              const updatedRows = executeUpdate()
+              resolve({ rowCount: updatedRows.length })
+            },
+          }
+        },
       }),
     }
   },
@@ -623,6 +637,8 @@ export async function ensureDbSchema() {
         "id" text PRIMARY KEY,
         "shopId" text NOT NULL,
         "userId" text NOT NULL,
+        "apiId" integer,
+        "apiHash" text,
         "sessionString" text NOT NULL,
         "chatId" text,
         "status" text NOT NULL DEFAULT 'connecting',
@@ -631,6 +647,8 @@ export async function ensureDbSchema() {
         "createdAt" timestamp NOT NULL DEFAULT NOW(),
         "updatedAt" timestamp NOT NULL DEFAULT NOW()
       );`,
+      `ALTER TABLE "userbot_connections" ADD COLUMN IF NOT EXISTS "apiId" integer;`,
+      `ALTER TABLE "userbot_connections" ADD COLUMN IF NOT EXISTS "apiHash" text;`,
 
       `CREATE TABLE IF NOT EXISTS "subscriptions" (
         "id" text PRIMARY KEY,

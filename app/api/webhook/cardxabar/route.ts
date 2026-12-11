@@ -1,11 +1,36 @@
 import { NextResponse } from 'next/server'
+import { timingSafeEqual } from 'node:crypto'
+import { ensureDbSchema } from '@/lib/db'
+import { matchAndConfirmPayment } from '@/lib/payment-matcher'
 import { parseBankNotification } from '@/lib/telegram-humo-parser'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+function safeCompareSecret(provided: string | null, expected: string): boolean {
+  if (!provided || !expected) return false
+  const a = Buffer.from(provided)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
+
 export async function POST(request: Request) {
   try {
+    await ensureDbSchema()
+
+    const workerSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
+    const urlObj = new URL(request.url)
+    const providedSecret =
+      request.headers.get('x-worker-secret') ||
+      request.headers.get('x-webhook-secret') ||
+      request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
+      urlObj.searchParams.get('secret')
+
+    if (workerSecret && process.env.NODE_ENV === 'production' && !safeCompareSecret(providedSecret, workerSecret)) {
+      return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+    }
+
     let rawText = ''
     let body: any = {}
 
@@ -33,51 +58,35 @@ export async function POST(request: Request) {
     }
 
     const parsed = parseBankNotification(rawText)
-    const amount = body.amount || parsed?.amount
-    const cardLast4 = body.cardLast4 || parsed?.cardLast4 || '1641'
-    const cardType = parsed?.cardType || body.cardType || 'UNKNOWN'
-    const provider = parsed?.provider || '@CardXabarBot'
+    const amount = Number(body.amount || parsed?.amount)
+    const cardLast4 = String(body.cardLast4 || parsed?.cardLast4 || '').trim()
+    const cardType = String(parsed?.cardType || body.cardType || 'UNKNOWN')
+    const provider = String(parsed?.provider || '@humocardbot')
 
-    if (!amount || isNaN(amount) || amount <= 0) {
+    if (!amount || Number.isNaN(amount) || amount <= 0) {
       return NextResponse.json(
         {
           ok: false,
           error: 'amount_not_detected',
-          message: 'To‘lov summasi topilmadi. @CardXabarBot xabar formatini tekshiring.',
+          message: 'To‘lov summasi topilmadi. @CardXabarBot / @humocardbot xabar formatini tekshiring.',
         },
         { status: 400 }
       )
     }
 
-    const internalUrl = process.env.APP_URL
-      ? `${process.env.APP_URL}/api/internal/payment-events`
-      : 'http://localhost:3000/api/internal/payment-events'
-    const workerSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
-
-    const res = await fetch(internalUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-worker-secret': workerSecret,
-      },
-      body: JSON.stringify({
-        amount,
-        cardLast4,
-        cardType,
-        provider,
-        sourceMessage: rawText || JSON.stringify(body),
-        terminal: parsed?.terminal,
-        rrn: parsed?.rrn,
-        balance: parsed?.balance,
-        date: parsed?.date,
-        time: parsed?.time,
-      }),
+    const data = await matchAndConfirmPayment({
+      amount,
+      cardLast4,
+      cardType,
+      provider,
+      sourceMessage: rawText || JSON.stringify(body),
+      ownerUserId: body.ownerUserId ? String(body.ownerUserId) : undefined,
+      shopIdHint: body.shopId ? String(body.shopId) : undefined,
     })
 
-    const data = await res.json()
     return NextResponse.json({
       ok: true,
-      message: 'CardXabar to‘lov xabari muvaffaqiyatli qabul qilindi',
+      message: 'To‘lov xabarnomasi muvaffaqiyatli qabul qilindi',
       parsed: {
         amount,
         cardLast4,

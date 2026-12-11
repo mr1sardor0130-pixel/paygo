@@ -207,6 +207,8 @@ export const userbotConnections = pgTable(
     id: text('id').primaryKey(),
     shopId: text('shopId').notNull(),
     userId: text('userId').notNull(),
+    apiId: integer('apiId'),
+    apiHash: text('apiHash'),
     sessionString: text('sessionString').notNull(), // encrypted
     chatId: text('chatId'),
     status: text('status').notNull().default('connecting'), // connecting, active, error

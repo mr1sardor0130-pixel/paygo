@@ -54,6 +54,14 @@ type PaymentData = {
   expiresAt: string
   matchedAt?: string
   siteLogo?: string | null
+  brandLogos?: {
+    humo?: string
+    uzcard?: string
+    payme?: string
+    click?: string
+    uzum?: string
+  }
+  orderInfo?: string | null
   returnUrl?: string | null
   merchantUser?: {
     telegramId?: string
@@ -64,6 +72,7 @@ type PaymentData = {
   shop: {
     id: string
     name: string
+    description?: string | null
     cardNumber: string
     cardLast4: string
     cardBank: string
@@ -103,8 +112,25 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
   const [currentThemeId, setCurrentThemeId] = useState<string>('cyber_blue')
   const [isOwnerPreview, setIsOwnerPreview] = useState(false)
   const [appRedirectToast, setAppRedirectToast] = useState<string | null>(null)
+  const [shopLogoError, setShopLogoError] = useState(false)
+  const [fallbackSiteLogo, setFallbackSiteLogo] = useState<string | null>(null)
 
   const hasLoadedRef = useRef(false)
+
+  useEffect(() => {
+    setShopLogoError(false)
+  }, [data?.shop?.logoUrl])
+
+  useEffect(() => {
+    fetch('/api/brand-logos', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json?.ok && json?.logos?.paygo) {
+          setFallbackSiteLogo(json.logos.paygo)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   // Load theme from shop configuration, URL parameters, or fallback to standard design
   useEffect(() => {
@@ -185,10 +211,13 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
     }
   }, [data?.status, data?.returnUrl])
 
-  // Fetch payment data
-  const fetchPayment = async () => {
+  // Fetch payment data (supports forceCheck=true to trigger immediate Userbot bank sync)
+  const [checkingManual, setCheckingManual] = useState(false)
+  const fetchPayment = async (forceCheck = false) => {
+    if (forceCheck) setCheckingManual(true)
     try {
-      const res = await fetch(`/api/pay/${paymentId}`, { cache: 'no-store' })
+      const endpoint = forceCheck ? `/api/pay/${paymentId}?check=1` : `/api/pay/${paymentId}`
+      const res = await fetch(endpoint, { cache: 'no-store' })
       if (res.ok) {
         const json: PaymentData = await res.json()
         if (json && json.id === paymentId) {
@@ -216,12 +245,13 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
       }
     } finally {
       setLoading(false)
+      if (forceCheck) setCheckingManual(false)
     }
   }
 
   useEffect(() => {
     fetchPayment()
-    const interval = setInterval(fetchPayment, 2500)
+    const interval = setInterval(() => fetchPayment(false), 2500)
     return () => clearInterval(interval)
   }, [paymentId])
 
@@ -361,20 +391,20 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
       <div className="mx-auto max-w-xl space-y-4 sm:space-y-5">
 
         {/* 1. BRAND HEADER & USER/MERCHANT PROFILE */}
-        <header className={`flex items-center justify-between gap-3 ${currentTheme.headerBg} backdrop-blur-xl px-4 py-3 rounded-2xl border ${currentTheme.headerBorder} shadow-xl`}>
+        <header className={`flex items-center justify-between gap-2 sm:gap-3 ${currentTheme.headerBg} backdrop-blur-xl px-3 sm:px-4 py-3 rounded-2xl border ${currentTheme.headerBorder} shadow-xl`}>
           {/* Left: PayGo Secure Brand */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <PayGoLogo className="h-9 w-auto" url={data?.siteLogo || undefined} showText={true} />
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <PayGoLogo className="h-8 sm:h-9 w-auto" url={data?.siteLogo || fallbackSiteLogo || undefined} showText={true} />
           </div>
 
           {/* Right: User / Shop Profile Badge + Theme Switcher */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {/* Theme Selector Button (Only shown in Do'kon Egasi / Preview mode) */}
             {isOwnerPreview && (
               <button
                 onClick={() => setShowThemeModal(true)}
                 title="10 xil to‘lov sahifasi dizaynini tanlash (Do‘kon egasi rejimi)"
-                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition border ${
+                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition border shrink-0 ${
                   currentTheme.tier === 'premium'
                     ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
                     : 'bg-blue-600/20 border-blue-500/40 text-sky-300 hover:bg-blue-600/30'
@@ -385,23 +415,22 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
               </button>
             )}
 
-            {/* Shop & User Profile Badge */}
-            <div className={`flex items-center gap-2 rounded-xl ${currentTheme.isDark ? 'bg-black/30' : 'bg-slate-100'} border ${currentTheme.headerBorder} px-2.5 py-1.5`}>
-              {data?.shop?.logoUrl ? (
+            {/* Shop & User Profile Badge (Visible on mobile and desktop) */}
+            <div className={`flex items-center gap-2 rounded-xl ${currentTheme.isDark ? 'bg-black/30' : 'bg-slate-100'} border ${currentTheme.headerBorder} px-2.5 py-1.5 min-w-0`}>
+              {data?.shop?.logoUrl && !shopLogoError ? (
                 <img
                   src={data.shop.logoUrl}
                   alt={shopName}
+                  referrerPolicy="no-referrer"
                   className="size-7 rounded-lg object-cover border border-white/20 shrink-0"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none'
-                  }}
+                  onError={() => setShopLogoError(true)}
                 />
               ) : (
                 <div className={`size-7 rounded-lg ${currentTheme.accentColor} flex items-center justify-center text-xs font-black text-white shadow-xs shrink-0`}>
                   {shopName.charAt(0) || 'M'}
                 </div>
               )}
-              <div className="text-right hidden sm:block max-w-[120px]">
+              <div className="text-right max-w-[110px] sm:max-w-[160px] min-w-0">
                 <div className="flex items-center justify-end gap-1">
                   <span className={`text-xs font-bold truncate ${currentTheme.isDark ? 'text-slate-100' : 'text-slate-900'}`}>
                     {shopName}
@@ -613,11 +642,23 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                     </button>
                   </div>
 
-                  <div className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} px-3 py-1 text-[11px] font-medium text-slate-300`}>
-                    <ShieldCheck size={13} className={currentTheme.accentText} />
-                    <span className={currentTheme.isDark ? 'text-slate-300' : 'text-slate-700'}>Hisobingiz xavfsiz</span>
-                    <Check size={12} className={currentTheme.accentText} />
+                  <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                    <div className={`inline-flex items-center gap-1.5 rounded-full ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} px-3 py-1 text-[11px] font-medium text-slate-300`}>
+                      <ShieldCheck size={13} className={currentTheme.accentText} />
+                      <span className={currentTheme.isDark ? 'text-slate-300' : 'text-slate-700'}>Hisobingiz xavfsiz</span>
+                      <Check size={12} className={currentTheme.accentText} />
+                    </div>
+                    {data?.orderInfo && (
+                      <div className={`inline-flex items-center gap-1.5 rounded-full ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} px-3 py-1 text-[11px] font-medium ${currentTheme.isDark ? 'text-sky-300' : 'text-blue-700'}`}>
+                        <span>{data.orderInfo}</span>
+                      </div>
+                    )}
                   </div>
+                  {data?.shop?.description && (
+                    <p className="mt-2 text-xs text-slate-400 leading-relaxed max-w-md">
+                      {data.shop.description}
+                    </p>
+                  )}
                 </div>
 
                 {/* Right: Quick Action Buttons */}
@@ -649,21 +690,31 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                 <div className={`absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] ${currentTheme.cardSheen} pointer-events-none`} />
 
                 {/* Card Top: Brand & Network Logos (Pristine High-Definition Badges) */}
-                <div className="flex items-center justify-between relative z-10">
-                  <div className="flex items-center gap-2">
-                    <div className="size-6 rounded-md bg-white/15 backdrop-blur-xs flex items-center justify-center">
-                      <span className="font-black text-xs text-white">P</span>
-                    </div>
-                    <span className="font-mono text-xs font-extrabold tracking-widest text-white uppercase">
-                      PAYGO CARD
+                <div className="flex items-center justify-between relative z-10 gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {data?.shop?.logoUrl && !shopLogoError ? (
+                      <img
+                        src={data.shop.logoUrl}
+                        alt={shopName}
+                        referrerPolicy="no-referrer"
+                        className="size-7 rounded-md object-cover border border-white/25 shrink-0"
+                        onError={() => setShopLogoError(true)}
+                      />
+                    ) : (
+                      <div className="size-6 rounded-md bg-white/15 backdrop-blur-xs flex items-center justify-center shrink-0">
+                        <span className="font-black text-xs text-white">{shopName.charAt(0) || 'P'}</span>
+                      </div>
+                    )}
+                    <span className="font-mono text-xs font-extrabold tracking-widest text-white uppercase truncate">
+                      {shopName}
                     </span>
                   </div>
 
                   {/* Pristine Humo & Uzcard Vector Badges */}
-                  <div className="flex items-center gap-2 bg-black/40 backdrop-blur-xs rounded-xl p-1 border border-white/15">
-                    <UzcardLogo className="h-5 w-auto" />
+                  <div className="flex items-center gap-2 bg-black/40 backdrop-blur-xs rounded-xl p-1 border border-white/15 shrink-0">
+                    <UzcardLogo className="h-5 w-auto" customUrl={data?.brandLogos?.uzcard || undefined} />
                     <div className="w-px h-3 bg-white/25" />
-                    <HumoLogo className="h-5 w-auto" />
+                    <HumoLogo className="h-5 w-auto" customUrl={data?.brandLogos?.humo || undefined} />
                   </div>
                 </div>
 
@@ -824,7 +875,7 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                   className={`flex flex-col justify-between p-3.5 rounded-2xl ${currentTheme.appCardBg} border ${currentTheme.appCardBorder} hover:border-sky-400/60 transition text-left group shadow-lg min-h-[110px] active:scale-98`}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <PaymeLogo className="h-6.5 w-auto" />
+                    <PaymeLogo className="h-6.5 w-auto" customUrl={data?.brandLogos?.payme || undefined} />
                   </div>
                   <div className="mt-3 flex items-end justify-between w-full">
                     <div>
@@ -844,7 +895,7 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                   className={`flex flex-col justify-between p-3.5 rounded-2xl ${currentTheme.appCardBg} border ${currentTheme.appCardBorder} hover:border-sky-400/60 transition text-left group shadow-lg min-h-[110px] active:scale-98`}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <ClickLogo className="h-6.5 w-auto" />
+                    <ClickLogo className="h-6.5 w-auto" customUrl={data?.brandLogos?.click || undefined} />
                   </div>
                   <div className="mt-3 flex items-end justify-between w-full">
                     <div>
@@ -864,7 +915,7 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                   className={`flex flex-col justify-between p-3.5 rounded-2xl ${currentTheme.appCardBg} border ${currentTheme.appCardBorder} hover:border-sky-400/60 transition text-left group shadow-lg min-h-[110px] active:scale-98`}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <UzumBankLogo className="h-6.5 w-auto" />
+                    <UzumBankLogo className="h-6.5 w-auto" customUrl={data?.brandLogos?.uzum || undefined} />
                   </div>
                   <div className="mt-3 flex items-end justify-between w-full">
                     <div>
@@ -884,8 +935,8 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                   className={`flex flex-col justify-between p-3.5 rounded-2xl ${currentTheme.appCardBg} border ${currentTheme.appCardBorder} hover:border-sky-400/60 transition text-left group shadow-lg min-h-[110px] active:scale-98`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <HumoLogo className="h-5 w-auto" />
-                    <UzcardLogo className="h-5 w-auto" />
+                    <HumoLogo className="h-5 w-auto" customUrl={data?.brandLogos?.humo || undefined} />
+                    <UzcardLogo className="h-5 w-auto" customUrl={data?.brandLogos?.uzcard || undefined} />
                   </div>
                   <div className="mt-3 flex items-end justify-between w-full">
                     <div>
@@ -945,11 +996,12 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
 
               {/* Instant Verification Button */}
               <button
-                onClick={fetchPayment}
-                className={`sm:col-span-7 flex items-center justify-center gap-2 rounded-2xl ${currentTheme.actionBtnBg} py-3 px-4 text-xs font-bold text-white shadow-xl transition active:scale-98`}
+                onClick={() => fetchPayment(true)}
+                disabled={checkingManual}
+                className={`sm:col-span-7 flex items-center justify-center gap-2 rounded-2xl ${currentTheme.actionBtnBg} py-3 px-4 text-xs font-bold text-white shadow-xl transition active:scale-98 disabled:opacity-75`}
               >
-                <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-                <span>To‘lov qilinganini tekshirish</span>
+                <RefreshCw size={15} className={loading || checkingManual ? 'animate-spin' : ''} />
+                <span>{checkingManual ? 'Tekshirilmoqda...' : 'To‘lov qilinganini tekshirish'}</span>
               </button>
             </div>
 

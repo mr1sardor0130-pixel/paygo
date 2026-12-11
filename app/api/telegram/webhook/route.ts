@@ -37,6 +37,7 @@ import {
 import { checkShopLimit, checkTransactionLimits, getUserLimitsStatus } from '@/lib/utils/limits'
 import { startHumoUserbot, stopHumoUserbot, isUserbotActive } from '@/lib/telegram-userbot'
 import { parseBankNotification } from '@/lib/telegram-humo-parser'
+import { matchAndConfirmPayment } from '@/lib/payment-matcher'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
 import { generateReceiptPdfBuffer } from '@/lib/pdf-receipt'
 import { sendBackupToTelegram, generateDatabaseSqlDump, exportNeonDatabaseFull } from '@/lib/db/backup'
@@ -68,9 +69,12 @@ const ADMIN_ID = process.env.ADMIN_TELEGRAM_ID || '8021115446'
 
 type Message = {
   message_id?: number
+  date?: number
   chat: { id: number; title?: string; type?: string }
   text?: string
   photo?: Array<{ file_id: string; file_size?: number }>
+  forward_from?: { id: number; is_bot?: boolean; username?: string; first_name?: string }
+  forward_origin?: { type?: string; date?: number; sender_user?: { id: number; username?: string; first_name?: string } }
   forward_from_chat?: { id: number; title?: string; username?: string; type?: string }
   chat_shared?: { request_id: number; chat_id: number }
   from?: { id: number; first_name?: string; username?: string }
@@ -2269,35 +2273,21 @@ export async function POST(request: Request) {
       // Check if it's a payment/bank notification
       const parsed = parseBankNotification(btext)
       if (parsed && parsed.amount > 0) {
-        const internalUrl = APP_URL
-          ? `${APP_URL}/api/internal/payment-events`
-          : 'http://localhost:3000/api/internal/payment-events'
-        const workerSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
-
         try {
-          const res = await fetch(internalUrl, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-worker-secret': workerSecret,
-            },
-            body: JSON.stringify({
-              amount: parsed.amount,
-              cardLast4: parsed.cardLast4 || '1641',
-              cardType: parsed.cardType || 'UNKNOWN',
-              provider: parsed.provider || '@CardXabarBot',
-              sourceMessage: btext,
-              terminal: parsed.terminal,
-              rrn: parsed.rrn,
-              balance: parsed.balance,
-              date: parsed.date,
-              time: parsed.time,
-            }),
+          const data = await matchAndConfirmPayment({
+            amount: parsed.amount,
+            cardLast4: parsed.cardLast4,
+            cardType: parsed.cardType,
+            provider: parsed.provider,
+            sourceMessage: btext,
+            ownerUserId,
+            eventTimestampMs: bm.date ? bm.date * 1000 : Date.now(),
+            enforceTimeWindow: false,
+            dedupeKey: `bm:${bconnId}:${bm.message_id}`,
           })
-          const data = await res.json()
-          console.log('[BusinessBot Webhook] payment-events ingest success:', data)
+          console.log('[BusinessBot Webhook] payment-events match result:', data)
         } catch (err) {
-          console.error('[BusinessBot Webhook] payment-events ingest error:', err)
+          console.error('[BusinessBot Webhook] payment-events match error:', err)
         }
       }
     }
@@ -4628,6 +4618,53 @@ export async function POST(request: Request) {
   }
 
   // -------------------------------------------------------------
+  // FORWARDED BANK RECEIPT (Merchant forwards @humocardbot / @CardXabarBot directly to bot)
+  // -------------------------------------------------------------
+  if (!flow && raw && (message.forward_from || message.forward_origin)) {
+    const parsedReceipt = parseBankNotification(raw)
+    if (parsedReceipt && parsedReceipt.amount > 0) {
+      const senderShops = await db.select().from(shops).where(eq(shops.userId, userIdStr))
+      const senderIsAdmin = await isAdminTelegramId(userIdStr)
+      if (senderShops.length > 0 || senderIsAdmin) {
+        const matchRes = await matchAndConfirmPayment({
+          amount: parsedReceipt.amount,
+          cardLast4: parsedReceipt.cardLast4,
+          cardType: parsedReceipt.cardType,
+          provider: parsedReceipt.provider,
+          sourceMessage: raw,
+          ownerUserId: senderIsAdmin ? undefined : userIdStr,
+          eventTimestampMs: message.date ? message.date * 1000 : Date.now(),
+          enforceTimeWindow: false,
+          dedupeKey: message.message_id ? `fwd:${userIdStr}:${message.message_id}` : undefined,
+        })
+        if (matchRes.matched) {
+          await send(
+            token,
+            chatId,
+            `✅ <b>To‘lov qo‘lda tasdiqlandi!</b>\n\n` +
+              `💰 <b>Summa:</b> <code>${matchRes.amount?.toLocaleString('uz-UZ')} UZS</code>\n` +
+              `💳 <b>Karta:</b> *${matchRes.cardLast4 || '****'} (${matchRes.cardType})\n` +
+              `🆔 <b>To‘lov ID:</b> <code>${matchRes.paymentId}</code>`,
+            menu
+          )
+        } else {
+          await send(
+            token,
+            chatId,
+            `ℹ️ <b>Xabar tahlil qilindi, lekin mos kutilayotgan to‘lov topilmadi.</b>\n` +
+              `• Summa: <code>${parsedReceipt.amount.toLocaleString('uz-UZ')} UZS</code>\n` +
+              `• Karta: <code>*${parsedReceipt.cardLast4 || 'aniqlanmadi'}</code>\n` +
+              `• Sabab: <code>${matchRes.reason || 'payment_not_found'}</code>\n\n` +
+              `<i>To‘lov muddati tugamaganligini va do‘kon kartangiz oxirgi 4 raqami (*${parsedReceipt.cardLast4 || '????'}) mos kelishini tekshiring.</i>`,
+            menu
+          )
+        }
+        return NextResponse.json({ ok: true })
+      }
+    }
+  }
+
+  // -------------------------------------------------------------
   // FORWARDED MESSAGE (Channel detection)
   // -------------------------------------------------------------
   if (flow?.step === 'channel_connect' && message.forward_from_chat) {
@@ -6656,7 +6693,7 @@ export async function POST(request: Request) {
 
     try {
       const res = await verifyTelegramCode(userIdStr, code)
-      if (res.requires2FA) {
+      if ((res as any).needsPassword || (res as any).requires2FA) {
         flow.step = 'userbot_2fa'
         await stateSet(chatId, flow)
         await send(
@@ -6679,6 +6716,8 @@ export async function POST(request: Request) {
             id: connId,
             shopId: targetShopId,
             userId: userIdStr,
+            apiId: flow.userbot?.apiId || null,
+            apiHash: flow.userbot?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
           })
@@ -6728,6 +6767,8 @@ export async function POST(request: Request) {
             id: connId,
             shopId: targetShopId,
             userId: userIdStr,
+            apiId: flow.userbot?.apiId || null,
+            apiHash: flow.userbot?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
           })

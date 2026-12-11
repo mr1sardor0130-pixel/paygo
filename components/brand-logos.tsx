@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Check, ShieldCheck, Zap } from 'lucide-react'
 
 /* ==========================================================================
@@ -21,6 +21,10 @@ export function PayGoLogo({
   showText?: boolean 
 }) {
   const [imgError, setImgError] = useState(false)
+
+  useEffect(() => {
+    setImgError(false)
+  }, [url])
 
   if (url && !imgError) {
     return (
@@ -69,6 +73,10 @@ export function PayGoLogo({
 export function HumoLogo({ className = "h-6", customUrl }: { className?: string; customUrl?: string }) {
   const [imgError, setImgError] = useState(false)
 
+  useEffect(() => {
+    setImgError(false)
+  }, [customUrl])
+
   if (customUrl && !imgError) {
     return (
       <img
@@ -104,6 +112,10 @@ export function HumoLogo({ className = "h-6", customUrl }: { className?: string;
  */
 export function UzcardLogo({ className = "h-6", customUrl }: { className?: string; customUrl?: string }) {
   const [imgError, setImgError] = useState(false)
+
+  useEffect(() => {
+    setImgError(false)
+  }, [customUrl])
 
   if (customUrl && !imgError) {
     return (
@@ -143,6 +155,10 @@ export function UzcardLogo({ className = "h-6", customUrl }: { className?: strin
 export function PaymeLogo({ className = "h-6", customUrl }: { className?: string; customUrl?: string }) {
   const [imgError, setImgError] = useState(false)
 
+  useEffect(() => {
+    setImgError(false)
+  }, [customUrl])
+
   if (customUrl && !imgError) {
     return (
       <img
@@ -179,6 +195,10 @@ export function PaymeLogo({ className = "h-6", customUrl }: { className?: string
 export function ClickLogo({ className = "h-6", customUrl }: { className?: string; customUrl?: string }) {
   const [imgError, setImgError] = useState(false)
 
+  useEffect(() => {
+    setImgError(false)
+  }, [customUrl])
+
   if (customUrl && !imgError) {
     return (
       <img
@@ -212,6 +232,10 @@ export function ClickLogo({ className = "h-6", customUrl }: { className?: string
  */
 export function UzumBankLogo({ className = "h-6", customUrl }: { className?: string; customUrl?: string }) {
   const [imgError, setImgError] = useState(false)
+
+  useEffect(() => {
+    setImgError(false)
+  }, [customUrl])
 
   if (customUrl && !imgError) {
     return (

@@ -11,7 +11,7 @@ export const runtime = 'nodejs'
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-telegram-user-id, x-shop-slug, x-worker-secret',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, x-shop-id, x-telegram-user-id, x-shop-slug, x-worker-secret',
 }
 
 export async function OPTIONS() {
@@ -48,7 +48,8 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
       body = await request.json().catch(() => ({}))
     }
 
-    // Resolve API Key if provided (x-api-key header or query/body)
+    // Resolve API Key if provided (x-api-key header, Bearer token, or query/body)
+    const authBearer = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || ''
     const apiKey = (
       request.headers.get('x-api-key') ||
       searchParams.get('apiKey') ||
@@ -59,19 +60,32 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
     ).trim()
 
     let apiKeyRecord: any = null
-    if (apiKey) {
-      const keyRows = await db.select().from(storeApiKeys).where(eq(storeApiKeys.key, apiKey)).limit(1)
-      if (!keyRows.length || !keyRows[0].active) {
+    const candidateApiKeys = Array.from(new Set([apiKey, authBearer].filter(Boolean)))
+    for (const candidateKey of candidateApiKeys) {
+      // If passed via Authorization Bearer, only treat as API key if it doesn't look like an auth_ session token or if authSessions doesn't match
+      if (candidateKey === authBearer && candidateKey !== apiKey && candidateKey.startsWith('auth_')) {
+        continue
+      }
+      const keyRows = await db.select().from(storeApiKeys).where(eq(storeApiKeys.key, candidateKey)).limit(1)
+      if (keyRows.length) {
+        if (!keyRows[0].active) {
+          return NextResponse.json(
+            { ok: false, error: 'invalid_api_key', message: 'API kalit noto‘g‘ri yoki faol emas' },
+            { status: 403, headers: CORS_HEADERS }
+          )
+        }
+        apiKeyRecord = keyRows[0]
+        db.update(storeApiKeys)
+          .set({ lastUsedAt: new Date() })
+          .where(eq(storeApiKeys.id, apiKeyRecord.id))
+          .catch(() => {})
+        break
+      } else if (candidateKey === apiKey) {
         return NextResponse.json(
           { ok: false, error: 'invalid_api_key', message: 'API kalit noto‘g‘ri yoki faol emas' },
           { status: 403, headers: CORS_HEADERS }
         )
       }
-      apiKeyRecord = keyRows[0]
-      db.update(storeApiKeys)
-        .set({ lastUsedAt: new Date() })
-        .where(eq(storeApiKeys.id, apiKeyRecord.id))
-        .catch(() => {})
     }
 
     const user = await resolveUser(request)
@@ -104,7 +118,14 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
 
     // Parse shop identifiers
     const shopIdRequested = String(
-      searchParams.get('shopId') || searchParams.get('shop_id') || body.shopId || body.shop_id || ''
+      request.headers.get('x-shop-id') ||
+      searchParams.get('shopId') ||
+      searchParams.get('shop_id') ||
+      body.shopId ||
+      body.shop_id ||
+      body.merchantShopId ||
+      body.shop ||
+      ''
     ).trim()
     const shopSlugRequested = String(
       request.headers.get('x-shop-slug') || searchParams.get('shopSlug') || searchParams.get('shop_slug') || body.shopSlug || body.shop_slug || ''

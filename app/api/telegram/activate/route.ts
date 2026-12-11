@@ -45,7 +45,16 @@ async function handleWebhookSetup(req: NextRequest) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           url: webhookUrl,
-          allowed_updates: ['message', 'callback_query'],
+          allowed_updates: [
+            'message',
+            'edited_message',
+            'channel_post',
+            'callback_query',
+            'business_connection',
+            'business_message',
+            'edited_business_message',
+            'my_chat_member',
+          ],
           drop_pending_updates: false,
         }),
       }

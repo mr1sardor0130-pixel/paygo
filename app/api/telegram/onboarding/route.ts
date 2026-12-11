@@ -11,7 +11,7 @@ import {
   cancelOnboarding,
 } from '@/lib/userbot-onboarding'
 import { startHumoUserbot } from '@/lib/telegram-userbot'
-import { db } from '@/lib/db'
+import { db, ensureDbSchema } from '@/lib/db'
 import { userbotConnections, shops } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
 
@@ -20,6 +20,7 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
   try {
+    await ensureDbSchema()
     const body = await request.json()
     const { action, userId = 'dashboard-user', shopId } = body
 
@@ -96,6 +97,8 @@ export async function POST(request: Request) {
             id: connectionId,
             shopId: targetShopId,
             userId,
+            apiId: state?.apiId || null,
+            apiHash: state?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
           })
@@ -144,6 +147,8 @@ export async function POST(request: Request) {
           id: connectionId,
           shopId: targetShopId,
           userId,
+          apiId: state?.apiId || null,
+          apiHash: state?.apiHash || null,
           sessionString: res.sessionString,
           status: 'active',
         })
