@@ -16,6 +16,7 @@ import { generateReceiptPdfBuffer } from '@/lib/pdf-receipt'
 import { sendTelegramDocument, sendTelegramMessage } from '@/lib/telegram-notifier'
 import { deliverWebhook, signPayload, type PaymentEvent } from '@/lib/webhook'
 import { getPublicOrigin } from '@/lib/receipt-service'
+import { getShopCards } from '@/lib/shop-cards'
 
 export type MatchPaymentInput = {
   amount?: number
@@ -165,11 +166,26 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
 
   const getCandidateLast4List = (p: any): string[] => {
     if (p.shopId === 'system_tariff') return tariffLast4List
+
+    // If this payment has its own rotated/switched card assigned, match STRICTLY to that card!
+    const assignedLast4 = String(p.cardLast4 || '').replace(/\D/g, '').slice(-4)
+    const assignedNumLast4 = String(p.cardNumber || '').replace(/\D/g, '').slice(-4)
+    const assigned = Array.from(new Set<string>([assignedLast4, assignedNumLast4].filter((x) => x.length === 4)))
+    if (assigned.length > 0) {
+      return assigned
+    }
+
+    // Legacy fallback: match against all cards configured on the shop
     const s = shopMap.get(p.shopId)
     if (!s) return []
-    const fromCardNum = String(s.cardNumber || '').replace(/\D/g, '').slice(-4)
-    const fromLast4 = String(s.cardLast4 || '').replace(/\D/g, '').slice(-4)
-    return Array.from(new Set<string>([fromCardNum, fromLast4].filter((x) => x.length === 4)))
+    const cards = getShopCards(s)
+    return Array.from(
+      new Set<string>(
+        cards
+          .flatMap((c) => [c.cardLast4, c.cardNumber.slice(-4)])
+          .filter((x) => x.length === 4)
+      )
+    )
   }
 
   // Strict card filtering when cardLast4 is present in notification
@@ -326,7 +342,9 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
       const shop = shopMap.get(payment.shopId) || (await db.select().from(shops).where(eq(shops.id, payment.shopId)).limit(1))[0]
 
       if (shop) {
-        const displayLast4 = cardLast4 || shop.cardLast4 || String(shop.cardNumber || '').slice(-4) || '****'
+        const displayLast4 = cardLast4 || payment.cardLast4 || shop.cardLast4 || String(shop.cardNumber || '').slice(-4) || '****'
+        const effectiveCardNum = payment.cardNumber || shop.cardNumber
+        const effectiveCardOwner = payment.accountOwner || shop.accountOwner || 'Hisob egasi'
 
         if (payment.id.startsWith('pay_don_')) {
           try {
@@ -389,8 +407,8 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
             shop: {
               id: shop.id,
               name: shop.name,
-              cardNumber: shop.cardNumber,
-              cardOwner: shop.accountOwner || 'Hisob egasi',
+              cardNumber: effectiveCardNum,
+              cardOwner: effectiveCardOwner,
             },
             payment: {
               id: payment.id,

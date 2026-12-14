@@ -95,6 +95,7 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
     cardNumber: '9860350123453587',
     accountOwner: 'Hisob egasi',
     cardBank: 'HUMOCARD',
+    isVirtual: false,
     logoUrl: '',
     webhookUrl: '',
     returnUrl: '',
@@ -104,12 +105,39 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
   const [logoInputUrl, setLogoInputUrl] = useState<string>('')
   const [savingShopLogo, setSavingShopLogo] = useState(false)
 
-  const [shopForm, setShopForm] = useState({
+  const [shopForm, setShopForm] = useState<{
+    name: string
+    description: string
+    cardNumber: string
+    accountOwner: string
+    cardBank: string
+    cards: Array<{
+      id: string
+      cardNumber: string
+      accountOwner: string
+      cardBank: string
+      isVirtual: boolean
+    }>
+    logoUrl: string
+    webhookUrl: string
+    returnUrl: string
+    telegramChannelId: string
+    theme: string
+  }>({
     name: '',
     description: '',
     cardNumber: '9860350123453587',
     accountOwner: 'AZIZBEK KARIMOV',
     cardBank: 'HUMOCARD',
+    cards: [
+      {
+        id: 'card_1',
+        cardNumber: '9860350123453587',
+        accountOwner: 'AZIZBEK KARIMOV',
+        cardBank: 'HUMOCARD',
+        isVirtual: false,
+      },
+    ],
     logoUrl: '',
     webhookUrl: '',
     returnUrl: '',
@@ -625,18 +653,37 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
           setMyShops(data.shops)
         }
         if (data.shop) {
+          const parsedCards = Array.isArray(data.shop.cards) && data.shop.cards.length > 0
+            ? data.shop.cards.slice(0, 3).map((c: any, idx: number) => ({
+                id: c.id || `card_${idx + 1}`,
+                cardNumber: String(c.cardNumber || '9860350123453587'),
+                accountOwner: String(c.accountOwner || 'Hisob egasi'),
+                cardBank: String(c.cardBank || 'HUMOCARD'),
+                isVirtual: Boolean(c.isVirtual),
+              }))
+            : [
+                {
+                  id: 'card_1',
+                  cardNumber: data.shop.cardNumber || '9860350123453587',
+                  accountOwner: data.shop.accountOwner || 'Hisob egasi',
+                  cardBank: data.shop.cardBank || 'HUMOCARD',
+                  isVirtual: false,
+                },
+              ]
           setShopData(data.shop)
           setActiveShopId(data.shop.id)
           setShopForm({
             name: data.shop.name || '',
             description: data.shop.description || '',
-            cardNumber: data.shop.cardNumber || '9860350123453587',
-            accountOwner: data.shop.accountOwner || 'Hisob egasi',
-            cardBank: data.shop.cardBank || 'HUMOCARD',
+            cardNumber: parsedCards[0]?.cardNumber || data.shop.cardNumber || '9860350123453587',
+            accountOwner: parsedCards[0]?.accountOwner || data.shop.accountOwner || 'Hisob egasi',
+            cardBank: parsedCards[0]?.cardBank || data.shop.cardBank || 'HUMOCARD',
+            cards: parsedCards,
             logoUrl: data.shop.logoUrl || '',
             webhookUrl: data.shop.webhookUrl || '',
             returnUrl: data.shop.returnUrl || '',
             telegramChannelId: data.shop.telegramChannelId || '',
+            theme: data.shop.theme || 'cyber_blue',
           })
         }
         loadVipRooms(authToken, fallbackUserId || data.telegramId || data.userId)
@@ -674,15 +721,33 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
 
   // Switch Active Shop
   const handleSelectShop = (selected: any) => {
+    const parsedCards = Array.isArray(selected.cards) && selected.cards.length > 0
+      ? selected.cards.slice(0, 3).map((c: any, idx: number) => ({
+          id: c.id || `card_${idx + 1}`,
+          cardNumber: String(c.cardNumber || '9860350123453587'),
+          accountOwner: String(c.accountOwner || 'Hisob egasi'),
+          cardBank: String(c.cardBank || 'HUMOCARD'),
+          isVirtual: Boolean(c.isVirtual),
+        }))
+      : [
+          {
+            id: 'card_1',
+            cardNumber: selected.cardNumber || '9860350123453587',
+            accountOwner: selected.accountOwner || 'Hisob egasi',
+            cardBank: selected.cardBank || 'HUMOCARD',
+            isVirtual: false,
+          },
+        ]
     setShopData(selected)
     setActiveShopId(selected.id)
     setIsShopSwitcherOpen(false)
     setShopForm({
       name: selected.name || '',
       description: selected.description || '',
-      cardNumber: selected.cardNumber || '9860350123453587',
-      accountOwner: selected.accountOwner || 'Hisob egasi',
-      cardBank: selected.cardBank || 'HUMOCARD',
+      cardNumber: parsedCards[0]?.cardNumber || selected.cardNumber || '9860350123453587',
+      accountOwner: parsedCards[0]?.accountOwner || selected.accountOwner || 'Hisob egasi',
+      cardBank: parsedCards[0]?.cardBank || selected.cardBank || 'HUMOCARD',
+      cards: parsedCards,
       logoUrl: selected.logoUrl || '',
       webhookUrl: selected.webhookUrl || '',
       returnUrl: selected.returnUrl || '',
@@ -726,7 +791,10 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
           cardNumber: '9860350123453587',
           accountOwner: 'Hisob egasi',
           cardBank: 'HUMOCARD',
+          isVirtual: false,
+          logoUrl: '',
           webhookUrl: '',
+          returnUrl: '',
           telegramChannelId: '',
         })
         showToast('🎉 Yangi do‘kon muvaffaqiyatli ochildi!')
@@ -1380,6 +1448,15 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
       if (data.ok) {
         setShopData(data.shop)
         if (data.shops) setMyShops(data.shops)
+        if (Array.isArray(data.shop?.cards) && data.shop.cards.length > 0) {
+          setShopForm((prev) => ({
+            ...prev,
+            cardNumber: data.shop.cards[0].cardNumber,
+            accountOwner: data.shop.cards[0].accountOwner,
+            cardBank: data.shop.cards[0].cardBank,
+            cards: data.shop.cards,
+          }))
+        }
         showToast('Do‘kon ma’lumotlari muvaffaqiyatli saqlandi!')
       } else {
         showToast(data.error || 'Saqlashda xatolik yuz berdi', 'error')
@@ -2836,40 +2913,169 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                     </div>
                   </div>
 
-                  {/* Karta qismi */}
+                  {/* Karta qismi (1 dan 3 tagacha aqlli navbatli kartalar) */}
                   <div className="rounded-2xl bg-[#f8fafc] p-5 border border-[#e2e8f0] space-y-4">
-                    <div className="flex items-center gap-2 text-xs font-bold text-[#1e40af]">
-                      <CreditCard size={16} /> HUMO Karta Ma’lumotlari (To‘liq 16 xonali)
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#1e40af]">
+                          <CreditCard size={16} /> Do‘kon Kartalari ({shopForm.cards.length}/3) — Navbatma-navbat Aylanadi
+                        </div>
+                        <p className="text-[11px] text-[#64748b] mt-0.5">
+                          Har bir yangi to‘lovda 1 → 2 → 3 tartibida har xil karta beriladi (bir xil summa to‘qnashuvi oldini oladi).
+                        </p>
+                      </div>
+
+                      {shopForm.cards.length < 3 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextNum = shopForm.cards.length + 1
+                            setShopForm((prev) => ({
+                              ...prev,
+                              cards: [
+                                ...prev.cards,
+                                {
+                                  id: `card_${nextNum}_${Date.now().toString().slice(-3)}`,
+                                  cardNumber: '',
+                                  accountOwner: prev.cards[0]?.accountOwner || prev.accountOwner || '',
+                                  cardBank: 'HUMOCARD',
+                                  isVirtual: false,
+                                },
+                              ],
+                            }))
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#1769e0] px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 transition shadow-xs"
+                        >
+                          <Plus size={14} /> Karta qo‘shish ({shopForm.cards.length}/3)
+                        </button>
+                      )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#64748b] mb-1">
-                          16-xonali HUMO Karta Raqami:
-                        </label>
-                        <input
-                          type="text"
-                          value={shopForm.cardNumber}
-                          onChange={(e) => setShopForm({ ...shopForm, cardNumber: e.target.value })}
-                          placeholder="9860 3501 2345 3587"
-                          className="w-full font-mono rounded-xl border border-[#cbd5e1] bg-white px-3.5 py-2.5 text-sm font-bold text-[#152238] outline-none focus:border-[#1769e0]"
-                          required
-                        />
-                      </div>
+                    <div className="space-y-3">
+                      {shopForm.cards.map((cardItem, idx) => {
+                        const updateCardAt = (patch: Partial<typeof cardItem>) => {
+                          setShopForm((prev) => {
+                            const updated = prev.cards.map((c, i) => (i === idx ? { ...c, ...patch } : c))
+                            const primary = updated[0]
+                            return {
+                              ...prev,
+                              cards: updated,
+                              cardNumber: primary?.cardNumber ?? prev.cardNumber,
+                              accountOwner: primary?.accountOwner ?? prev.accountOwner,
+                              cardBank: primary?.cardBank ?? prev.cardBank,
+                            }
+                          })
+                        }
 
-                      <div>
-                        <label className="block text-xs font-semibold text-[#64748b] mb-1">
-                          Karta / Hisob Egasi:
-                        </label>
-                        <input
-                          type="text"
-                          value={shopForm.accountOwner}
-                          onChange={(e) => setShopForm({ ...shopForm, accountOwner: e.target.value })}
-                          placeholder="AZIZBEK KARIMOV"
-                          className="w-full rounded-xl border border-[#cbd5e1] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#1769e0]"
-                          required
-                        />
-                      </div>
+                        return (
+                          <div
+                            key={cardItem.id || idx}
+                            className={`rounded-xl border bg-white p-4 space-y-3 transition ${
+                              cardItem.isVirtual ? 'border-purple-300 bg-purple-50/30' : 'border-slate-200'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="inline-flex items-center justify-center rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#1769e0]">
+                                  {idx + 1}-Karta {idx === 0 ? '(Asosiy)' : '(Zaxira / Navbat)'}
+                                </span>
+                                {cardItem.isVirtual ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 border border-purple-200">
+                                    Virtual karta
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                                    Fizik karta
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(cardItem.isVirtual)}
+                                    onChange={(e) => updateCardAt({ isVirtual: e.target.checked })}
+                                    className="size-4 rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                                  />
+                                  <span>Virtual karta sifatida belgilash</span>
+                                </label>
+
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShopForm((prev) => {
+                                        const remaining = prev.cards.filter((_, i) => i !== idx)
+                                        return {
+                                          ...prev,
+                                          cards: remaining,
+                                          cardNumber: remaining[0]?.cardNumber ?? prev.cardNumber,
+                                          accountOwner: remaining[0]?.accountOwner ?? prev.accountOwner,
+                                          cardBank: remaining[0]?.cardBank ?? prev.cardBank,
+                                        }
+                                      })
+                                    }}
+                                    className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100 transition"
+                                  >
+                                    O‘chirish
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#64748b] mb-1">
+                                  16-xonali Karta Raqami:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={cardItem.cardNumber}
+                                  onChange={(e) => updateCardAt({ cardNumber: e.target.value.replace(/\D/g, '').slice(0, 16) })}
+                                  placeholder="9860 3501 2345 3587"
+                                  maxLength={16}
+                                  className="w-full font-mono rounded-xl border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-bold text-[#152238] outline-none focus:border-[#1769e0]"
+                                  required
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#64748b] mb-1">
+                                  Karta / Hisob Egasi:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={cardItem.accountOwner}
+                                  onChange={(e) => updateCardAt({ accountOwner: e.target.value })}
+                                  placeholder="AZIZBEK KARIMOV"
+                                  className="w-full rounded-xl border border-[#cbd5e1] bg-white px-3 py-2 text-sm outline-none focus:border-[#1769e0]"
+                                  required
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#64748b] mb-1">
+                                  Karta Turi / Bank:
+                                </label>
+                                <select
+                                  value={cardItem.cardBank}
+                                  onChange={(e) => updateCardAt({ cardBank: e.target.value })}
+                                  className="w-full rounded-xl border border-[#cbd5e1] bg-white px-3 py-2 text-sm outline-none focus:border-[#1769e0]"
+                                >
+                                  <option value="HUMOCARD">HUMOCARD</option>
+                                  <option value="UZCARD">UZCARD</option>
+                                  <option value="ANORBANK">ANORBANK</option>
+                                  <option value="TBC BANK">TBC BANK</option>
+                                  <option value="UZUM BANK">UZUM BANK</option>
+                                  <option value="IPOTEKA BANK">IPOTEKA BANK</option>
+                                  <option value="XALQ BANKI">XALQ BANKI</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   </div>
 
@@ -3058,6 +3264,33 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                   </div>
                 </div>
 
+                <div className="mt-4 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+                    Ulangan kartalar ({shopForm.cards.length}/3):
+                  </p>
+                  {shopForm.cards.map((c, idx) => (
+                    <div
+                      key={c.id || idx}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-slate-800">
+                            {idx + 1}. •••• {(c.cardNumber || '').slice(-4) || '3587'}
+                          </span>
+                          {c.isVirtual && (
+                            <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[9px] font-bold text-purple-700">
+                              VIRTUAL
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-500 truncate">{c.accountOwner || 'Hisob egasi'}</p>
+                      </div>
+                      <span className="text-[10px] font-bold text-blue-700">{c.cardBank}</span>
+                    </div>
+                  ))}
+                </div>
+
                 <div className="mt-5 space-y-3 text-xs text-[#64748b]">
                   <div className="flex justify-between border-b border-[#f1f5f9] pb-2">
                     <span>Do‘kon holati:</span>
@@ -3188,9 +3421,11 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                         {/* Details */}
                         <div className="space-y-2.5 rounded-2xl bg-slate-50 p-4 text-xs">
                           <div className="flex justify-between items-center">
-                            <span className="text-slate-500">Karta:</span>
+                            <span className="text-slate-500">Kartalar:</span>
                             <span className="font-mono font-bold text-slate-800">
-                              •••• {shop.cardLast4 || (shop.cardNumber ? shop.cardNumber.slice(-4) : '3587')}
+                              {Array.isArray(shop.cards) && shop.cards.length > 1
+                                ? `${shop.cards.length} ta navbatli (•••• ${shop.cardLast4 || '3587'})`
+                                : `•••• ${shop.cardLast4 || (shop.cardNumber ? shop.cardNumber.slice(-4) : '3587')}`}
                             </span>
                           </div>
                           <div className="flex justify-between items-center">
@@ -6763,6 +6998,16 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                     <option value="ANORBANK">ANORBANK</option>
                   </select>
                 </div>
+
+                <label className="flex items-center gap-2 rounded-xl border border-purple-200 bg-purple-50/50 px-3.5 py-2.5 text-xs font-semibold text-purple-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(newShopForm.isVirtual)}
+                    onChange={(e) => setNewShopForm({ ...newShopForm, isVirtual: e.target.checked })}
+                    className="size-4 rounded border-purple-300 text-purple-600"
+                  />
+                  <span>Bu virtual karta (do‘kon ochilgach 3 tagacha karta qo‘shish mumkin)</span>
+                </label>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">

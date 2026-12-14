@@ -4,6 +4,7 @@ import { shops, systemSettings, mandatoryChannels } from '@/lib/db/schema'
 import { eq, or, desc } from 'drizzle-orm'
 import { isAdminTelegramId, isSuperAdminTelegramId } from '@/lib/admin'
 import { resolveAuthUser } from '@/lib/auth-server'
+import { getShopCards } from '@/lib/shop-cards'
 
 export const dynamic = 'force-dynamic'
 
@@ -103,6 +104,8 @@ export async function GET(request: Request) {
       subCheck = await checkUserMandatorySub(telegramId)
     }
 
+    const serializeShop = (s: any) => (s ? { ...s, cards: getShopCards(s) } : null)
+
     return NextResponse.json({
       ok: true,
       userId,
@@ -110,8 +113,8 @@ export async function GET(request: Request) {
       isAdmin,
       isSuperAdmin,
       role: isSuperAdmin ? 'superadmin' : (isAdmin ? 'admin' : role),
-      shop: activeShop,
-      shops: userShops,
+      shop: serializeShop(activeShop),
+      shops: userShops.map((s: any) => serializeShop(s)),
       mandatorySubRequired: !subCheck.ok,
       missingChannels: subCheck.missingChannels,
     })

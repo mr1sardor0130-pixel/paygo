@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { db, ensureDbSchema } from '@/lib/db'
 import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings, userProfiles, systemTariffs } from '@/lib/db/schema'
-import { eq, or, desc, sql } from 'drizzle-orm'
+import { eq, or, desc, sql, and } from 'drizzle-orm'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
 import { syncUserbotMessagesForShop } from '@/lib/telegram-userbot'
 import { getPublicOrigin } from '@/lib/receipt-service'
+import { getShopCards, pickNextSwitchCard } from '@/lib/shop-cards'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -142,9 +143,26 @@ export async function GET(
       payment.status === 'pending' && new Date(payment.expiresAt) < new Date()
     const status = isExpired ? 'expired' : payment.status
 
+    const shopCards = payment.shopId === 'system_tariff' ? [] : getShopCards(shop)
     const cardNumber =
+      payment.cardNumber ||
       shop?.cardNumber ||
-      (shop?.cardLast4 ? `986035012345${shop.cardLast4}` : '9860350123453587')
+      (payment.cardLast4
+        ? `986035012345${payment.cardLast4}`
+        : shop?.cardLast4
+          ? `986035012345${shop.cardLast4}`
+          : '9860350123453587')
+    const cardLast4 = payment.cardLast4 || cardNumber.slice(-4)
+    const cardBank = payment.cardBank || shop?.cardBank || 'HUMOCARD'
+    const accountOwner = payment.accountOwner || shop?.accountOwner || 'Hisob egasi'
+    const matchedShopCard = shopCards.find(
+      (c) => c.cardNumber === cardNumber.replace(/\D/g, '') || c.cardLast4 === cardLast4
+    )
+    const activeCardIdx = matchedShopCard ? shopCards.indexOf(matchedShopCard) : 0
+    const isVirtualCard =
+      payment.isVirtualCard !== null && payment.isVirtualCard !== undefined
+        ? Boolean(payment.isVirtualCard)
+        : Boolean(matchedShopCard?.isVirtual)
 
     // Get site logo and brand logos from system_settings
     let siteLogo: string | null = null
@@ -216,9 +234,12 @@ export async function GET(
           name: shop?.name ?? 'HUMO To‘lov tizimi',
           description: shop?.description || null,
           cardNumber,
-          cardLast4: shop?.cardLast4 ?? cardNumber.slice(-4),
-          cardBank: shop?.cardBank ?? 'HUMOCARD',
-          accountOwner: shop?.accountOwner ?? 'Hisob egasi',
+          cardLast4,
+          cardBank,
+          accountOwner,
+          isVirtualCard,
+          activeCardIndex: activeCardIdx + 1,
+          cardsCount: shopCards.length || 1,
           logoUrl: shop?.logoUrl || null,
           tier: shop?.tier || 'free',
           theme: shop?.theme || 'cyber_blue',
@@ -278,6 +299,82 @@ export async function POST(
       })
     }
 
+    // Support switching assigned card in-place (only changes card fields, preserves paymentId and amount)
+    if (body.action === 'switch_card') {
+      if (payment.status !== 'pending') {
+        return NextResponse.json(
+          { ok: false, error: 'not_pending', message: 'Faqat kutilayotgan to‘lovda kartani almashtirish mumkin' },
+          { status: 400, headers: CORS_HEADERS }
+        )
+      }
+      if (new Date(payment.expiresAt) < new Date()) {
+        return NextResponse.json(
+          { ok: false, error: 'expired', message: 'To‘lov muddati tugagan, avval vaqtni uzaytiring' },
+          { status: 400, headers: CORS_HEADERS }
+        )
+      }
+      if (!payment.shopId || payment.shopId === 'system_tariff') {
+        return NextResponse.json(
+          { ok: false, error: 'no_other_card', message: 'Ushbu to‘lovda boshqa karta mavjud emas' },
+          { status: 400, headers: CORS_HEADERS }
+        )
+      }
+
+      const shopRows: any[] = await db
+        .select()
+        .from(shops)
+        .where(or(eq(shops.id, payment.shopId), eq(shops.slug, payment.shopId)))
+        .limit(1)
+      const shop = shopRows[0]
+      if (!shop) {
+        return NextResponse.json(
+          { ok: false, error: 'shop_not_found', message: 'Do‘kon topilmadi' },
+          { status: 404, headers: CORS_HEADERS }
+        )
+      }
+
+      const switched = pickNextSwitchCard(
+        shop,
+        payment.cardNumber || shop.cardNumber,
+        payment.cardLast4 || shop.cardLast4,
+        typeof body.cardId === 'string' ? body.cardId : null
+      )
+
+      if (!switched) {
+        return NextResponse.json(
+          { ok: false, error: 'no_other_card', message: 'Do‘konda boshqa zaxira karta qo‘shilmagan' },
+          { status: 400, headers: CORS_HEADERS }
+        )
+      }
+
+      const nextCard = switched.card
+      await db
+        .update(payments)
+        .set({
+          cardNumber: nextCard.cardNumber,
+          cardLast4: nextCard.cardLast4,
+          cardBank: nextCard.cardBank,
+          accountOwner: nextCard.accountOwner,
+          isVirtualCard: nextCard.isVirtual,
+        })
+        .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+
+      return NextResponse.json(
+        {
+          ok: true,
+          cardNumber: nextCard.cardNumber,
+          cardLast4: nextCard.cardLast4,
+          cardBank: nextCard.cardBank,
+          accountOwner: nextCard.accountOwner,
+          isVirtualCard: nextCard.isVirtual,
+          activeCardIndex: switched.selectedIndex + 1,
+          cardsCount: switched.cardsCount,
+          message: 'Boshqa karta rekvizitlari yuklandi',
+        },
+        { headers: CORS_HEADERS }
+      )
+    }
+
     // If it's NOT a test payment and body doesn't request test simulation, require worker secret for confirmation
     if (!payment.isTest && body.isTest !== true) {
       const workerSecret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
@@ -331,6 +428,10 @@ export async function POST(
     const eventId = `evt_${randomUUID().replace(/-/g, '').slice(0, 16)}`
     const secret = process.env.PAYBOT_WORKER_SECRET || 'paybot-secret-dev'
 
+    const finalCardNumber = payment.cardNumber || shop?.cardNumber || '9860350123453587'
+    const finalCardLast4 = payment.cardLast4 || shop?.cardLast4 || finalCardNumber.slice(-4)
+    const finalCardOwner = payment.accountOwner || shop?.accountOwner || 'Hisob egasi'
+
     const webhookOrigin = getPublicOrigin(request) || 'https://paygo-pearl.vercel.app'
     const webhookPayload: any = {
       event: 'payment.paid',
@@ -340,8 +441,8 @@ export async function POST(
       shop: {
         id: shop?.id || payment.shopId,
         name: shop?.name || 'Do‘kon',
-        cardNumber: shop?.cardNumber || '9860350123453587',
-        cardOwner: shop?.accountOwner || 'Hisob egasi',
+        cardNumber: finalCardNumber,
+        cardOwner: finalCardOwner,
       },
       payment: {
         id: payment.id,
@@ -350,7 +451,7 @@ export async function POST(
         amount: payment.amount,
         currency: payment.currency || 'UZS',
         status: 'paid',
-        cardLast4: shop?.cardLast4 || '3587',
+        cardLast4: finalCardLast4,
         isTest: Boolean(payment.isTest),
         matchedAt: matchedAt.toISOString(),
         receiptUrl: `${webhookOrigin}/pay/${payment.id}/receipt`,
@@ -413,8 +514,8 @@ export async function POST(
         `💸 <b>Yangi To‘lov Tasdiqlandi!</b>\n\n` +
         `🏪 <b>Do‘kon:</b> ${shop.name}\n` +
         `💰 <b>Summa:</b> ${payment.amount.toLocaleString('uz-UZ')} UZS\n` +
-        `💳 <b>Karta:</b> <code>${formatCard(shop.cardNumber || '9860350123453587')}</code>\n` +
-        `👤 <b>Hisob egasi:</b> ${shop.accountOwner || 'HUMO hisob egasi'}\n` +
+        `💳 <b>Karta:</b> <code>${formatCard(finalCardNumber)}</code>\n` +
+        `👤 <b>Hisob egasi:</b> ${finalCardOwner}\n` +
         `⚡️ <b>Holat:</b> ✅ To‘landi\n` +
         `🆔 <b>Tranzaksiya ID:</b> <code>${payment.id}</code>\n\n` +
         `📦 <b>Webhook JSON Data:</b>\n` +

@@ -7,6 +7,9 @@ import { deliverWebhook, signPayload } from '@/lib/webhook'
 import { isAdminTelegramId } from '@/lib/admin'
 import { resolveAuthUser } from '@/lib/auth-server'
 import { getPaymentTheme } from '@/lib/payment-themes'
+import { getShopCards, normalizeCardDigits, normalizeShopCards } from '@/lib/shop-cards'
+
+const serializeShop = (s: any) => (s ? { ...s, cards: getShopCards(s) } : null)
 
 export const dynamic = 'force-dynamic'
 
@@ -51,8 +54,8 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      shop: activeShop,
-      shops: userShops,
+      shop: serializeShop(activeShop),
+      shops: userShops.map((s: any) => serializeShop(s)),
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message }, { status: 500 })
@@ -89,7 +92,13 @@ export async function POST(request: Request) {
       const newShopId = randomUUID()
       const rawSlug = (body.name || 'shop').toLowerCase().replace(/[^a-z0-9]/g, '')
       const uniqueSlug = `${rawSlug || 'shop'}-${Date.now().toString().slice(-4)}`
-      const cardDigits = (body.cardNumber || '9860350123453587').replace(/\D/g, '')
+      const cardsList = normalizeShopCards(body.cards, {
+        cardNumber: body.cardNumber || '9860350123453587',
+        cardBank: body.cardBank || 'HUMOCARD',
+        accountOwner: body.accountOwner || 'Hisob egasi',
+        isVirtual: Boolean(body.isVirtual),
+      })
+      const primaryCard = cardsList[0]
 
       await db.insert(shops).values({
         id: newShopId,
@@ -97,10 +106,12 @@ export async function POST(request: Request) {
         name: (body.name || 'Yangi Do‘kon').trim(),
         description: body.description?.trim() || '',
         slug: uniqueSlug,
-        cardNumber: cardDigits,
-        cardLast4: cardDigits.slice(-4),
-        cardBank: body.cardBank || 'HUMOCARD',
-        accountOwner: body.accountOwner?.trim() || 'Hisob egasi',
+        cardNumber: primaryCard.cardNumber,
+        cardLast4: primaryCard.cardLast4,
+        cardBank: primaryCard.cardBank,
+        accountOwner: primaryCard.accountOwner,
+        cardsJson: JSON.stringify(cardsList),
+        cardRotationIndex: 0,
         logoUrl: body.logoUrl?.trim() || null,
         webhookUrl: body.webhookUrl?.trim() || null,
         returnUrl: body.returnUrl?.trim() || null,
@@ -119,8 +130,8 @@ export async function POST(request: Request) {
       return NextResponse.json({
         ok: true,
         message: '🎉 Yangi do‘kon muvaffaqiyatli yaratildi!',
-        shop: created[0],
-        shops: refreshedShops,
+        shop: serializeShop(created[0]),
+        shops: refreshedShops.map((s: any) => serializeShop(s)),
       })
     }
 
@@ -197,13 +208,67 @@ export async function POST(request: Request) {
       const updates: any = {}
       if (body.name !== undefined) updates.name = body.name.trim()
       if (body.description !== undefined) updates.description = body.description.trim()
-      if (body.cardNumber !== undefined) {
-        const digits = body.cardNumber.replace(/\D/g, '')
-        updates.cardNumber = digits
-        updates.cardLast4 = digits.slice(-4)
+
+      if (Array.isArray(body.cards)) {
+        if (body.cards.length === 0 || body.cards.length > 3) {
+          return NextResponse.json(
+            { error: 'Do‘konga kamida 1 ta va ko‘pi bilan 3 ta karta kiritish mumkin' },
+            { status: 400 }
+          )
+        }
+        for (let i = 0; i < body.cards.length; i++) {
+          const digits = normalizeCardDigits(body.cards[i]?.cardNumber)
+          if (digits.length < 16) {
+            return NextResponse.json(
+              { error: `${i + 1}-karta raqami to‘liq 16 ta raqamdan iborat bo‘lishi kerak` },
+              { status: 400 }
+            )
+          }
+        }
+        const normalizedCards = normalizeShopCards(body.cards, {
+          cardNumber: shop.cardNumber,
+          cardBank: shop.cardBank,
+          accountOwner: shop.accountOwner,
+        })
+        const primary = normalizedCards[0]
+        updates.cardNumber = primary.cardNumber
+        updates.cardLast4 = primary.cardLast4
+        updates.cardBank = primary.cardBank
+        updates.accountOwner = primary.accountOwner
+        updates.cardsJson = JSON.stringify(normalizedCards)
+      } else {
+        const existingCards = getShopCards(shop)
+        const firstCard = { ...existingCards[0] }
+        let touchedPrimary = false
+
+        if (body.cardNumber !== undefined) {
+          const digits = normalizeCardDigits(body.cardNumber)
+          updates.cardNumber = digits
+          updates.cardLast4 = digits.slice(-4)
+          firstCard.cardNumber = digits
+          firstCard.cardLast4 = digits.slice(-4)
+          touchedPrimary = true
+        }
+        if (body.accountOwner !== undefined) {
+          updates.accountOwner = body.accountOwner.trim()
+          firstCard.accountOwner = body.accountOwner.trim()
+          touchedPrimary = true
+        }
+        if (body.cardBank !== undefined) {
+          updates.cardBank = body.cardBank.trim()
+          firstCard.cardBank = body.cardBank.trim()
+          touchedPrimary = true
+        }
+        if (body.isVirtual !== undefined) {
+          firstCard.isVirtual = Boolean(body.isVirtual)
+          touchedPrimary = true
+        }
+        if (touchedPrimary) {
+          existingCards[0] = firstCard
+          updates.cardsJson = JSON.stringify(existingCards)
+        }
       }
-      if (body.accountOwner !== undefined) updates.accountOwner = body.accountOwner.trim()
-      if (body.cardBank !== undefined) updates.cardBank = body.cardBank.trim()
+
       if (body.logoUrl !== undefined) updates.logoUrl = body.logoUrl.trim()
       if (body.webhookUrl !== undefined) updates.webhookUrl = body.webhookUrl.trim()
       if (body.returnUrl !== undefined) updates.returnUrl = body.returnUrl.trim()
@@ -231,8 +296,8 @@ export async function POST(request: Request) {
       return NextResponse.json({
         ok: true,
         message: 'Do‘kon ma’lumotlari muvaffaqiyatli saqlandi!',
-        shop: updated[0],
-        shops: refreshedShops,
+        shop: serializeShop(updated[0]),
+        shops: refreshedShops.map((s: any) => serializeShop(s)),
       })
     }
 

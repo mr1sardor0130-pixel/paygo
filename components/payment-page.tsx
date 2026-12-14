@@ -77,6 +77,9 @@ type PaymentData = {
     cardLast4: string
     cardBank: string
     accountOwner: string
+    isVirtualCard?: boolean
+    activeCardIndex?: number
+    cardsCount?: number
     logoUrl?: string | null
     tier?: string
     theme?: string
@@ -114,6 +117,7 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
   const [appRedirectToast, setAppRedirectToast] = useState<string | null>(null)
   const [shopLogoError, setShopLogoError] = useState(false)
   const [fallbackSiteLogo, setFallbackSiteLogo] = useState<string | null>(null)
+  const [switchingCard, setSwitchingCard] = useState(false)
 
   const hasLoadedRef = useRef(false)
 
@@ -270,10 +274,32 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
     return () => clearInterval(timer)
   }, [seconds, data?.status])
 
-  const copyToClipboard = (text: string, type: 'card' | 'amount') => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text)
+  const copyToClipboard = async (text: string, type: 'card' | 'amount') => {
+    const cleanText = String(text || '').trim()
+    let copiedOk = false
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanText)
+        copiedOk = true
+      }
+    } catch {
+      copiedOk = false
     }
+
+    if (!copiedOk && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = cleanText
+        ta.setAttribute('readonly', '')
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      } catch {}
+    }
+
     if (type === 'card') {
       setCopiedCard(true)
       setTimeout(() => setCopiedCard(false), 2000)
@@ -283,11 +309,54 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
     }
   }
 
+  const handleSwitchCard = async () => {
+    if (switchingCard) return
+    setSwitchingCard(true)
+    try {
+      const res = await fetch(`/api/pay/${paymentId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'switch_card' }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.ok) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                shop: {
+                  ...prev.shop,
+                  cardNumber: json.cardNumber || prev.shop.cardNumber,
+                  cardLast4: json.cardLast4 || prev.shop.cardLast4,
+                  cardBank: json.cardBank || prev.shop.cardBank,
+                  accountOwner: json.accountOwner || prev.shop.accountOwner,
+                  isVirtualCard: Boolean(json.isVirtualCard),
+                  activeCardIndex: json.activeCardIndex ?? prev.shop.activeCardIndex,
+                  cardsCount: json.cardsCount ?? prev.shop.cardsCount,
+                },
+              }
+            : prev
+        )
+        setCopiedCard(false)
+        setAppRedirectToast(
+          `Karta almashtirildi: •••• ${json.cardLast4 || ''} (${json.isVirtualCard ? 'Virtual' : json.cardBank || 'HUMO'})`
+        )
+        setTimeout(() => setAppRedirectToast(null), 3500)
+      } else {
+        setAppRedirectToast(json.message || 'Boshqa zaxira karta topilmadi')
+        setTimeout(() => setAppRedirectToast(null), 3500)
+      }
+    } catch {
+      setAppRedirectToast('Kartani almashtirishda aloqa xatosi')
+      setTimeout(() => setAppRedirectToast(null), 3500)
+    } finally {
+      setSwitchingCard(false)
+    }
+  }
+
   const handleOpenPaymentApp = (appName: string, url: string) => {
     const rawCard = (data?.shop?.cardNumber || '9860166655238557').replace(/\D/g, '')
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(rawCard)
-    }
+    void copyToClipboard(rawCard, 'card')
     setAppRedirectToast(`Karta (${rawCard}) nusxalandi! ${appName} ga o‘tilmoqda...`)
     setTimeout(() => {
       setAppRedirectToast(null)
@@ -728,16 +797,43 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                     <Radio size={12} className="text-amber-900/70" />
                   </div>
 
-                  <span className="text-[9.5px] font-mono uppercase tracking-widest text-white/90 font-bold bg-black/40 px-2.5 py-0.5 rounded-full border border-white/20">
-                    ONLINE REKVIZIT
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {data?.shop?.isVirtualCard && (
+                      <span className="text-[9.5px] font-mono uppercase tracking-wider text-purple-100 font-bold bg-purple-600/80 px-2.5 py-0.5 rounded-full border border-purple-300/50 shadow-xs">
+                        VIRTUAL KARTA
+                      </span>
+                    )}
+                    <span className="text-[9.5px] font-mono uppercase tracking-widest text-white/90 font-bold bg-black/40 px-2.5 py-0.5 rounded-full border border-white/20">
+                      ONLINE REKVIZIT
+                    </span>
+                  </div>
                 </div>
 
-                {/* Full 16-Digit Card Number */}
+                {/* Full 16-Digit Card Number (Tap anywhere on number to copy) */}
                 <div className="relative z-10">
-                  <p className="font-mono text-xl sm:text-2xl font-bold tracking-widest text-white select-all drop-shadow-md">
-                    {formattedCard}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(cardNumber.replace(/\D/g, ''), 'card')}
+                    title="Karta raqamini nusxalash"
+                    className="group/cardnum flex items-center gap-2.5 text-left rounded-xl px-2 py-1 -mx-2 hover:bg-white/10 transition active:scale-[0.99] w-full justify-between"
+                  >
+                    <span className="font-mono text-xl sm:text-2xl font-bold tracking-widest text-white select-all drop-shadow-md">
+                      {formattedCard}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-black/35 border border-white/20 px-2 py-1 text-[10px] font-bold text-white/90 shrink-0 group-hover/cardnum:bg-white/20 transition">
+                      {copiedCard ? (
+                        <>
+                          <Check size={13} className="text-emerald-300" />
+                          <span className="text-emerald-200">Nusxalandi</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={13} />
+                          <span>Nusxa</span>
+                        </>
+                      )}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Card Holder & Expiry */}
@@ -758,11 +854,11 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                 {/* Copy Card Button */}
                 <button
                   type="button"
-                  onClick={() => copyToClipboard(cardNumber.replace(/\s/g, ''), 'card')}
+                  onClick={() => copyToClipboard(cardNumber.replace(/\D/g, ''), 'card')}
                   className={`flex-1 flex flex-col items-center justify-center p-4 rounded-3xl ${currentTheme.amountCardBg} border ${currentTheme.amountCardBorder} hover:border-blue-500/60 transition text-center shadow-xl group active:scale-98`}
                 >
                   <div className={`size-10 rounded-2xl ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} grid place-items-center ${currentTheme.accentText} group-hover:scale-105 transition mb-2`}>
-                    {copiedCard ? <Check size={20} className="text-emerald-400" /> : <QrCode size={20} />}
+                    {copiedCard ? <Check size={20} className="text-emerald-400" /> : <Copy size={20} />}
                   </div>
                   <p className={`text-xs font-bold ${currentTheme.isDark ? 'text-white' : 'text-slate-900'}`}>
                     {copiedCard ? 'Nusxalandi! ✅' : 'Karta raqamini nusxalash'}
@@ -770,21 +866,71 @@ export function PaymentPage({ paymentId }: { paymentId: string }) {
                   <p className="text-[10px] text-slate-400 mt-0.5">1 marta bosish bilan</p>
                 </button>
 
-                {/* Card Network Switcher / Info */}
-                <div className={`p-4 rounded-3xl ${currentTheme.amountCardBg} border ${currentTheme.amountCardBorder} flex items-center justify-between shadow-xl`}>
-                  <div className="flex items-center gap-2.5">
-                    <div className={`size-9 rounded-xl ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} grid place-items-center ${currentTheme.accentText}`}>
-                      <Wallet size={18} />
+                {/* Card Switcher (When shop has 2-3 cards) or Network Info */}
+                {(data?.shop?.cardsCount || 1) > 1 ? (
+                  <button
+                    type="button"
+                    onClick={handleSwitchCard}
+                    disabled={switchingCard}
+                    className={`p-3.5 rounded-3xl ${currentTheme.amountCardBg} border border-sky-500/40 hover:border-sky-400 flex items-center justify-between shadow-xl transition active:scale-98 text-left disabled:opacity-60`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`size-9 rounded-xl ${currentTheme.isDark ? 'bg-sky-500/20' : 'bg-blue-50'} border border-sky-500/30 grid place-items-center ${currentTheme.accentText} shrink-0`}>
+                        <RefreshCw size={16} className={switchingCard ? 'animate-spin' : ''} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-bold ${currentTheme.isDark ? 'text-white' : 'text-slate-900'} truncate`}>
+                          {switchingCard ? 'Almashtirilmoqda...' : 'Kartani almashtirish'}
+                        </p>
+                        <p className="text-[10px] text-sky-400 font-semibold truncate">
+                          {data?.shop?.cardBank || 'HUMOCARD'} • {data?.shop?.activeCardIndex || 1}/{data?.shop?.cardsCount}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className={`text-xs font-bold ${currentTheme.isDark ? 'text-white' : 'text-slate-900'}`}>{data?.shop?.cardBank || 'HUMOCARD'}</p>
-                      <p className="text-[10px] text-emerald-400 font-semibold">Faol qabul qiluvchi</p>
+                    <ChevronRight size={16} className="text-sky-400 shrink-0" />
+                  </button>
+                ) : (
+                  <div className={`p-4 rounded-3xl ${currentTheme.amountCardBg} border ${currentTheme.amountCardBorder} flex items-center justify-between shadow-xl`}>
+                    <div className="flex items-center gap-2.5">
+                      <div className={`size-9 rounded-xl ${currentTheme.isDark ? 'bg-black/40' : 'bg-slate-100'} border ${currentTheme.headerBorder} grid place-items-center ${currentTheme.accentText}`}>
+                        <Wallet size={18} />
+                      </div>
+                      <div>
+                        <p className={`text-xs font-bold ${currentTheme.isDark ? 'text-white' : 'text-slate-900'}`}>{data?.shop?.cardBank || 'HUMOCARD'}</p>
+                        <p className="text-[10px] text-emerald-400 font-semibold">Faol qabul qiluvchi</p>
+                      </div>
                     </div>
+                    <ChevronRight size={16} className="text-slate-500" />
                   </div>
-                  <ChevronRight size={16} className="text-slate-500" />
-                </div>
+                )}
               </div>
             </div>
+
+            {/* Virtual Card Notice & Quick In-Place Switch */}
+            {data?.shop?.isVirtualCard && (
+              <div className={`rounded-2xl border border-purple-500/40 ${currentTheme.isDark ? 'bg-purple-950/35 text-purple-100' : 'bg-purple-50 text-purple-900'} px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs`}>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle size={16} className="text-purple-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Bu virtual karta ({data.shop.cardBank})</p>
+                    <p className={`text-[11px] mt-0.5 ${currentTheme.isDark ? 'text-purple-200/80' : 'text-purple-700'}`}>
+                      Agar bank ilovangiz virtual kartaga o‘tkazmani qabul qilmasa, to‘lovni bekor qilmasdan kartani joyida almashtiring.
+                    </p>
+                  </div>
+                </div>
+                {(data?.shop?.cardsCount || 1) > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchCard}
+                    disabled={switchingCard}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 px-3.5 py-2 text-[11px] font-bold text-white shrink-0 transition active:scale-95 disabled:opacity-60"
+                  >
+                    <RefreshCw size={13} className={switchingCard ? 'animate-spin' : ''} />
+                    <span>Boshqa kartaga o‘tish</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* 5. QUICK 6-CATEGORY ACTION ROW */}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">

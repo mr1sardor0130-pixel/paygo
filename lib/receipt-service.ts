@@ -181,8 +181,13 @@ export function buildReceiptDetailsFromPayment(
   const effectiveStatus = isExpired ? 'expired' : payment.status
 
   const cardNumber =
+    payment.cardNumber ||
     shop?.cardNumber ||
-    (shop?.cardLast4 ? `986035012345${shop.cardLast4}` : '9860350123453587')
+    (payment.cardLast4
+      ? `986035012345${payment.cardLast4}`
+      : shop?.cardLast4
+        ? `986035012345${shop.cardLast4}`
+        : '9860350123453587')
 
   return {
     paymentId: payment.id,
@@ -190,8 +195,8 @@ export function buildReceiptDetailsFromPayment(
     shopName: shop?.name || 'PayGo Merchant',
     amount: Number(payment.amount) || 0,
     cardNumber,
-    cardOwner: shop?.accountOwner || 'Hisob egasi',
-    cardBank: shop?.cardBank || 'HUMOCARD',
+    cardOwner: payment.accountOwner || shop?.accountOwner || 'Hisob egasi',
+    cardBank: payment.cardBank || shop?.cardBank || 'HUMOCARD',
     date: formatReceiptDate(payment.matchedAt || payment.createdAt),
     userId: String(payment.userId || '-'),
     status: String(effectiveStatus || 'pending'),

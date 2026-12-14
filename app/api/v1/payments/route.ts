@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { db, ensureDbSchema } from '@/lib/db'
 import { payments, shops, storeApiKeys } from '@/lib/db/schema'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { checkTransactionLimits } from '@/lib/utils/limits'
 import { getSystemConfig } from '@/lib/admin'
+import { selectNextCardForPayment } from '@/lib/shop-cards'
 
 const createPaymentSchema = z.object({
   shopId: z.string().min(1).optional(),
@@ -60,11 +61,32 @@ export async function POST(request: Request) {
     const sourceMessage = `Buyurtma: #${body.orderId}${body.description ? ` - ${body.description}` : ''}`
     const webhookUrl = body.webhookUrl || body.callbackUrl || null
 
+    const activePendingRows: any[] = await db
+      .select({
+        amount: payments.amount,
+        cardNumber: payments.cardNumber,
+        cardLast4: payments.cardLast4,
+        expiresAt: payments.expiresAt,
+      })
+      .from(payments)
+      .where(and(eq(payments.shopId, shop.id), eq(payments.status, 'pending')))
+
+    const { card: assignedCard, selectedIndex, nextRotationIndex, cardsCount } = selectNextCardForPayment(
+      shop,
+      activePendingRows,
+      body.amount
+    )
+
     await db.insert(payments).values({
       id: paymentId,
       shopId: shop.id,
       userId,
       amount: body.amount,
+      cardNumber: assignedCard.cardNumber,
+      cardLast4: assignedCard.cardLast4,
+      cardBank: assignedCard.cardBank,
+      accountOwner: assignedCard.accountOwner,
+      isVirtualCard: assignedCard.isVirtual,
       isTest,
       returnUrl: body.returnUrl || null,
       webhookUrl,
@@ -72,6 +94,14 @@ export async function POST(request: Request) {
       expiresAt,
       createdAt: new Date(),
     })
+
+    if (cardsCount > 1) {
+      try {
+        await db.update(shops)
+          .set({ cardRotationIndex: nextRotationIndex })
+          .where(eq(shops.id, shop.id))
+      } catch {}
+    }
 
     const reqHost = request.headers.get('x-forwarded-host') || request.headers.get('host') || ''
     const reqProto = request.headers.get('x-forwarded-proto') || 'https'
@@ -95,6 +125,13 @@ export async function POST(request: Request) {
         shop: {
           id: shop.id,
           name: shop.name,
+          cardNumber: assignedCard.cardNumber,
+          cardLast4: assignedCard.cardLast4,
+          cardOwner: assignedCard.accountOwner,
+          cardBank: assignedCard.cardBank,
+          isVirtualCard: assignedCard.isVirtual,
+          activeCardIndex: selectedIndex + 1,
+          cardsCount,
           theme: shop.theme || 'cyber_blue',
         },
         metadata: body.metadata ?? {},

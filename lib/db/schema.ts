@@ -117,6 +117,8 @@ export const shops = pgTable(
     cardNumber: text('cardNumber').notNull().default('9860350123453587'),
     cardBank: text('cardBank').default('HUMOCARD'),
     accountOwner: text('accountOwner'),
+    cardsJson: text('cardsJson'), // JSON array of up to 3 cards [{ id, cardNumber, cardLast4, cardBank, accountOwner, isVirtual }]
+    cardRotationIndex: integer('cardRotationIndex').notNull().default(0),
     webhookUrl: text('webhookUrl'),
     returnUrl: text('returnUrl'),
     telegramChannelId: text('telegramChannelId'),
@@ -140,6 +142,11 @@ export const payments = pgTable(
     amount: integer('amount').notNull(), // UZS
     currency: text('currency').notNull().default('UZS'),
     multiplier: integer('multiplier').notNull().default(1),
+    cardNumber: text('cardNumber'),
+    cardLast4: text('cardLast4'),
+    cardBank: text('cardBank'),
+    accountOwner: text('accountOwner'),
+    isVirtualCard: boolean('isVirtualCard').default(false),
     status: text('status').notNull().default('pending'), // pending, paid, expired, rejected, archived
     isTest: boolean('isTest').default(false),
     returnUrl: text('returnUrl'),

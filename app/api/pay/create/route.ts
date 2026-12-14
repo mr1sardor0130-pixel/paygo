@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { db, ensureDbSchema } from '@/lib/db'
 import { payments, shops, authSessions, storeApiKeys } from '@/lib/db/schema'
-import { eq, or, desc } from 'drizzle-orm'
+import { eq, or, desc, and } from 'drizzle-orm'
 import { getSystemConfig } from '@/lib/admin'
+import { selectNextCardForPayment } from '@/lib/shop-cards'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -75,10 +76,11 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
           )
         }
         apiKeyRecord = keyRows[0]
-        db.update(storeApiKeys)
-          .set({ lastUsedAt: new Date() })
-          .where(eq(storeApiKeys.id, apiKeyRecord.id))
-          .catch(() => {})
+        try {
+          await db.update(storeApiKeys)
+            .set({ lastUsedAt: new Date() })
+            .where(eq(storeApiKeys.id, apiKeyRecord.id))
+        } catch {}
         break
       } else if (candidateKey === apiKey) {
         return NextResponse.json(
@@ -248,12 +250,34 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
 
     const sourceMessage = orderId ? `Buyurtma: #${orderId}${description ? ` - ${description}` : ''}` : null
 
+    // Smart round-robin card selection across shop's 1..3 cards
+    const activePendingRows: any[] = await db
+      .select({
+        amount: payments.amount,
+        cardNumber: payments.cardNumber,
+        cardLast4: payments.cardLast4,
+        expiresAt: payments.expiresAt,
+      })
+      .from(payments)
+      .where(and(eq(payments.shopId, shop.id), eq(payments.status, 'pending')))
+
+    const { card: assignedCard, selectedIndex, nextRotationIndex, cardsCount } = selectNextCardForPayment(
+      shop,
+      activePendingRows,
+      amount
+    )
+
     await db.insert(payments).values({
       id: paymentId,
       shopId: shop.id,
       userId: shop.userId || userId,
       amount,
       currency: 'UZS',
+      cardNumber: assignedCard.cardNumber,
+      cardLast4: assignedCard.cardLast4,
+      cardBank: assignedCard.cardBank,
+      accountOwner: assignedCard.accountOwner,
+      isVirtualCard: assignedCard.isVirtual,
       status: 'pending',
       isTest,
       expiresAt,
@@ -262,6 +286,14 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
       webhookUrl,
       createdAt: new Date(),
     })
+
+    if (cardsCount > 1) {
+      try {
+        await db.update(shops)
+          .set({ cardRotationIndex: nextRotationIndex })
+          .where(eq(shops.id, shop.id))
+      } catch {}
+    }
 
     // Resolve accurate host
     const reqHost = request.headers.get('x-forwarded-host') || request.headers.get('host') || ''
@@ -308,9 +340,13 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
           id: shop.id,
           slug: shop.slug,
           name: shop.name,
-          cardNumber: shop.cardNumber,
-          cardOwner: shop.accountOwner || 'HUMO hisob egasi',
-          cardBank: shop.cardBank || 'HUMOCARD',
+          cardNumber: assignedCard.cardNumber,
+          cardLast4: assignedCard.cardLast4,
+          cardOwner: assignedCard.accountOwner || 'HUMO hisob egasi',
+          cardBank: assignedCard.cardBank || 'HUMOCARD',
+          isVirtualCard: assignedCard.isVirtual,
+          activeCardIndex: selectedIndex + 1,
+          cardsCount,
           theme: shop.theme || 'cyber_blue',
         },
       },
