@@ -572,6 +572,7 @@ export async function ensureDbSchema() {
         "webhookUrl" text,
         "expiresAt" timestamp NOT NULL,
         "matchedAt" timestamp,
+        "orderId" text,
         "sourceMessage" text,
         "createdAt" timestamp NOT NULL DEFAULT NOW()
       );`,
@@ -585,6 +586,7 @@ export async function ensureDbSchema() {
       `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "returnUrl" text;`,
       `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "webhookUrl" text;`,
       `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "matchedAt" timestamp;`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "orderId" text;`,
       `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sourceMessage" text;`,
 
       `CREATE TABLE IF NOT EXISTS "auth_sessions" (

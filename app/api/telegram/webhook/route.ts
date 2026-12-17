@@ -5794,6 +5794,8 @@ export async function POST(request: Request) {
     const paymentId = `pay_${randomUUID().replace(/-/g, '').slice(0, 12)}`
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000)
 
+    const testCardNumber = String(shop.cardNumber || '9860350123453587').replace(/\D/g, '')
+    const testCardLast4 = shop.cardLast4 || testCardNumber.slice(-4)
     try {
       await db.insert(payments).values({
         id: paymentId,
@@ -5801,6 +5803,10 @@ export async function POST(request: Request) {
         userId: userIdStr,
         amount: rawAmt,
         currency: 'UZS',
+        cardNumber: testCardNumber,
+        cardLast4: testCardLast4,
+        cardBank: shop.cardBank || 'HUMOCARD',
+        accountOwner: shop.accountOwner || 'Hisob egasi',
         status: 'pending',
         isTest: true,
         expiresAt,

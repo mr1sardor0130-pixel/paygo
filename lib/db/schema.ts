@@ -153,6 +153,7 @@ export const payments = pgTable(
     webhookUrl: text('webhookUrl'),
     expiresAt: timestamp('expiresAt').notNull(),
     matchedAt: timestamp('matchedAt'),
+    orderId: text('orderId'),
     sourceMessage: text('sourceMessage'),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },

@@ -5,7 +5,7 @@ import { payments, shops, deliveryLogs, donations, fundraisers, systemSettings, 
 import { eq, or, desc, sql, and } from 'drizzle-orm'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
 import { syncUserbotMessagesForShop } from '@/lib/telegram-userbot'
-import { getPublicOrigin } from '@/lib/receipt-service'
+import { extractOrderIdFromMessage, getPublicOrigin } from '@/lib/receipt-service'
 import { getShopCards, pickNextSwitchCard } from '@/lib/shop-cards'
 
 export const runtime = 'nodejs'
@@ -213,12 +213,18 @@ export async function GET(
     const receiptUrl = publicOrigin ? `${publicOrigin}/pay/${payment.id}/receipt` : `/pay/${payment.id}/receipt`
     const receiptPdfUrl = publicOrigin ? `${publicOrigin}/api/pay/${payment.id}/receipt?download=1` : `/api/pay/${payment.id}/receipt?download=1`
 
+    const resolvedOrderId =
+      payment.orderId || extractOrderIdFromMessage(payment.sourceMessage) || null
+
     return NextResponse.json(
       {
+        ok: true,
         id: payment.id,
+        orderId: resolvedOrderId,
         amount: payment.amount,
         currency: payment.currency || 'UZS',
         status,
+        cardLast4,
         isTest: Boolean(payment.isTest),
         expiresAt: payment.expiresAt,
         matchedAt: payment.matchedAt,
@@ -229,6 +235,19 @@ export async function GET(
         returnUrl: resolveReturnUrl(payment.returnUrl, shop?.returnUrl, shop?.webhookUrl),
         receiptUrl,
         receiptPdfUrl,
+        payment: {
+          id: payment.id,
+          shopId: shop?.id ?? payment.shopId ?? 'default-shop',
+          userId: payment.userId,
+          orderId: resolvedOrderId,
+          amount: payment.amount,
+          currency: payment.currency || 'UZS',
+          status,
+          cardLast4,
+          isTest: Boolean(payment.isTest),
+          expiresAt: payment.expiresAt,
+          matchedAt: payment.matchedAt,
+        },
         shop: {
           id: shop?.id ?? payment.shopId ?? 'default-shop',
           name: shop?.name ?? 'HUMO To‘lov tizimi',
@@ -394,11 +413,14 @@ export async function POST(
     }
 
     const matchedAt = new Date()
+    const preservedOrderId =
+      payment.orderId || extractOrderIdFromMessage(payment.sourceMessage) || undefined
     await db
       .update(payments)
       .set({
         status: 'paid',
         matchedAt,
+        ...(preservedOrderId ? { orderId: preservedOrderId } : {}),
         sourceMessage: `HUMO To‘lov Tasdiqlandi\nSumma: +${payment.amount} UZS\nVaqt: ${matchedAt.toISOString()}`,
       })
       .where(eq(payments.id, payment.id))
@@ -442,12 +464,14 @@ export async function POST(
         id: shop?.id || payment.shopId,
         name: shop?.name || 'Do‘kon',
         cardNumber: finalCardNumber,
+        cardLast4: finalCardLast4,
         cardOwner: finalCardOwner,
       },
       payment: {
         id: payment.id,
         shopId: shop?.id || payment.shopId,
         userId: payment.userId,
+        ...(preservedOrderId ? { orderId: preservedOrderId } : {}),
         amount: payment.amount,
         currency: payment.currency || 'UZS',
         status: 'paid',

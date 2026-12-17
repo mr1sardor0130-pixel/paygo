@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { db, ensureDbSchema } from '@/lib/db'
 import { payments } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
-import { authenticatePartnerRequest, getPublicOrigin, resolveShopForPayment } from '@/lib/receipt-service'
+import { authenticatePartnerRequest, extractOrderIdFromMessage, getPublicOrigin, resolveShopForPayment } from '@/lib/receipt-service'
 import { syncUserbotMessagesForShop } from '@/lib/telegram-userbot'
 
 export const runtime = 'nodejs'
@@ -22,8 +22,12 @@ export async function GET(
       id: payments.id,
       shopId: payments.shopId,
       userId: payments.userId,
+      orderId: payments.orderId,
+      sourceMessage: payments.sourceMessage,
       amount: payments.amount,
       currency: payments.currency,
+      cardLast4: payments.cardLast4,
+      isTest: payments.isTest,
       status: payments.status,
       expiresAt: payments.expiresAt,
       matchedAt: payments.matchedAt,
@@ -52,8 +56,12 @@ export async function GET(
             id: payments.id,
             shopId: payments.shopId,
             userId: payments.userId,
+            orderId: payments.orderId,
+            sourceMessage: payments.sourceMessage,
             amount: payments.amount,
             currency: payments.currency,
+            cardLast4: payments.cardLast4,
+            isTest: payments.isTest,
             status: payments.status,
             expiresAt: payments.expiresAt,
             matchedAt: payments.matchedAt,
@@ -67,14 +75,19 @@ export async function GET(
   }
 
   const status = payment.status === 'pending' && new Date(payment.expiresAt) < new Date() ? 'expired' : payment.status
+  const resolvedOrderId = payment.orderId || extractOrderIdFromMessage(payment.sourceMessage) || null
   const origin = getPublicOrigin(request)
   const prefix = origin ? `${origin}` : ''
 
   return NextResponse.json({
+    ok: true,
     id: payment.id,
     shopId: payment.shopId,
+    orderId: resolvedOrderId,
     amount: payment.amount,
     currency: payment.currency,
+    cardLast4: payment.cardLast4 || shop?.cardLast4 || null,
+    isTest: Boolean(payment.isTest),
     status,
     expiresAt: payment.expiresAt,
     matchedAt: payment.matchedAt,

@@ -32,11 +32,16 @@ export async function GET() {
       check_payment: {
         method: 'GET',
         path: '/api/pay/{payment_id}',
+        alt_path: '/api/pay/status?id={payment_id}',
         response: {
+          ok: true,
           id: 'pay_9f81a2bc',
+          orderId: 'order_12345',
           status: 'paid | pending | expired',
           amount: 25000,
           currency: 'UZS',
+          cardLast4: '3587',
+          isTest: false,
         }
       },
       get_payment_receipt: {

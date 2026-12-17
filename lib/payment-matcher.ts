@@ -15,7 +15,7 @@ import { parseBankNotification } from '@/lib/telegram-humo-parser'
 import { generateReceiptPdfBuffer } from '@/lib/pdf-receipt'
 import { sendTelegramDocument, sendTelegramMessage } from '@/lib/telegram-notifier'
 import { deliverWebhook, signPayload, type PaymentEvent } from '@/lib/webhook'
-import { getPublicOrigin } from '@/lib/receipt-service'
+import { extractOrderIdFromMessage, getPublicOrigin } from '@/lib/receipt-service'
 import { getShopCards } from '@/lib/shop-cards'
 
 export type MatchPaymentInput = {
@@ -238,12 +238,15 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
 
   // 4. Atomically claim payment (pending -> paid)
   const matchedAt = new Date()
+  const preservedOrderId =
+    payment.orderId || extractOrderIdFromMessage(payment.sourceMessage) || undefined
   const finalSourceMessage = sourceMessage || `Avto-to‘lov (${provider}): ${roundedAmount} UZS`
   const claimed = await db
     .update(payments)
     .set({
       status: 'paid',
       matchedAt,
+      ...(preservedOrderId ? { orderId: preservedOrderId } : {}),
       sourceMessage: finalSourceMessage,
     })
     .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
@@ -408,12 +411,14 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
               id: shop.id,
               name: shop.name,
               cardNumber: effectiveCardNum,
+              cardLast4: displayLast4,
               cardOwner: effectiveCardOwner,
             },
             payment: {
               id: payment.id,
               shopId: shop.id,
               userId: payment.userId,
+              ...(preservedOrderId ? { orderId: preservedOrderId } : {}),
               amount: payment.amount,
               currency: payment.currency || 'UZS',
               status: 'paid',
@@ -488,6 +493,7 @@ export async function matchAndConfirmPayment(input: MatchPaymentInput): Promise<
       id: payment.id,
       shopId: payment.shopId,
       userId: payment.userId,
+      ...(preservedOrderId ? { orderId: preservedOrderId } : {}),
       amount: payment.amount,
       currency: payment.currency || 'UZS',
       status: 'paid',

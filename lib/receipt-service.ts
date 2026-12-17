@@ -147,7 +147,7 @@ export async function resolveShopForPayment(payment: any): Promise<any | null> {
   return null
 }
 
-function extractOrderIdFromMessage(sourceMessage?: string | null): string | undefined {
+export function extractOrderIdFromMessage(sourceMessage?: string | null): string | undefined {
   if (!sourceMessage) return undefined
   const match = String(sourceMessage).match(/Buyurtma:\s*#?([A-Za-z0-9._-]+)/i)
   return match?.[1]
@@ -200,7 +200,7 @@ export function buildReceiptDetailsFromPayment(
     date: formatReceiptDate(payment.matchedAt || payment.createdAt),
     userId: String(payment.userId || '-'),
     status: String(effectiveStatus || 'pending'),
-    orderId: overrides?.orderId || extractOrderIdFromMessage(payment.sourceMessage),
+    orderId: overrides?.orderId || payment.orderId || extractOrderIdFromMessage(payment.sourceMessage),
     customerLabel: overrides?.customerLabel,
     cashbackAmount: overrides?.cashbackAmount,
     compact: overrides?.compact !== false,

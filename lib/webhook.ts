@@ -9,12 +9,14 @@ export type PaymentEvent = {
     id: string
     name: string
     cardNumber?: string
+    cardLast4?: string
     cardOwner?: string
   }
   payment: {
     id: string
     shopId?: string
     userId?: string
+    orderId?: string
     amount: number
     currency: string
     status: 'paid' | 'expired' | 'rejected'

@@ -281,6 +281,7 @@ async function handleRequest(request: Request, method: 'GET' | 'POST') {
       status: 'pending',
       isTest,
       expiresAt,
+      orderId: orderId ? String(orderId) : null,
       sourceMessage,
       returnUrl,
       webhookUrl,
