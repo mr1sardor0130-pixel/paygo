@@ -35,7 +35,7 @@ import {
   cancelOnboarding,
 } from '@/lib/userbot-onboarding'
 import { checkShopLimit, checkTransactionLimits, getUserLimitsStatus } from '@/lib/utils/limits'
-import { startHumoUserbot, stopHumoUserbot, isUserbotActive } from '@/lib/telegram-userbot'
+import { startHumoUserbot, stopHumoUserbot, isUserbotActive, getUserbotHealthForUser } from '@/lib/telegram-userbot'
 import { parseBankNotification } from '@/lib/telegram-humo-parser'
 import { matchAndConfirmPayment } from '@/lib/payment-matcher'
 import { deliverWebhook, signPayload } from '@/lib/webhook'
@@ -754,20 +754,11 @@ async function activateTariffForUser(
   }
 }
 
-// Check if user has an active userbot connection
+// Check if user has an active userbot connection (respecting disconnect/error status)
 async function isUserbotConnectedForUser(userIdStr: string): Promise<boolean> {
-  try {
-    const userShops = await db.select().from(shops).where(eq(shops.userId, userIdStr)).limit(1)
-    if (userShops.length && userShops[0]?.userbotSession) {
-      return true
-    }
-    const conns = await db.select().from(userbotConnections).where(eq(userbotConnections.userId, userIdStr))
-    if (conns.some((c) => c.status === 'active' && Boolean(c.sessionString))) {
-      return true
-    }
-  } catch (e) {
-    console.warn('isUserbotConnectedForUser check error:', e)
-  }
+  const health = await getUserbotHealthForUser(userIdStr)
+  if (health.status === 'error') return false
+  if (health.connected) return true
   return isUserbotActive(userIdStr)
 }
 
@@ -1060,6 +1051,28 @@ async function showUserbotStatus(token: string, chatId: number, userIdStr: strin
     return
   }
 
+  const userbotHealth = await getUserbotHealthForUser(userIdStr)
+
+  if (userbotHealth.status === 'error') {
+    await send(
+      token,
+      chatId,
+      `🤖 <b>Userbot Holati: 🔴 Aloqa uzilgan</b>\n\n` +
+      `⚠️ Userbot aloqasi to‘xtab qolgani uchun to‘lovlarni avtomatik o‘qish vaqtincha to‘xtatilgan.\n\n` +
+      `📌 <b>Sabab:</b> ${userbotHealth.error || 'Sessiya uzildi'}\n` +
+      `🆔 <b>Telegram ID:</b> <code>${userIdStr}</code>\n\n` +
+      `👇 Aloqani tiklash uchun quyidagi tugma orqali qayta ulang:`,
+      {
+        inline_keyboard: [
+          [{ text: '🔄 Userbotni qayta ulash', callback_data: 'conn_method_userbot_start' }],
+          [{ text: '🚀 Telegram Business orqali ulash', callback_data: 'conn_method_business' }],
+          [{ text: '↩️ Orqaga', callback_data: 'view_my_shop' }],
+        ],
+      }
+    )
+    return
+  }
+
   if (isUserbotConnected) {
     await send(
       token,
@@ -1068,6 +1081,7 @@ async function showUserbotStatus(token: string, chatId: number, userIdStr: strin
       `✅ Sizning Telegram hisobingiz orqali <b>@CardXabarBot</b> (UZCARD & HUMO) hamda <b>@humocardbot</b> (HUMO) monitoringi faol ishlamoqda.\n` +
       `⚡️ Kartangizga pul tushishi bilan to‘lovlar lahzada avtomatik tasdiqlanadi va Webhook hamda Telegram kanalingizga yuboriladi.\n\n` +
       `🆔 <b>Telegram ID:</b> <code>${userIdStr}</code>\n` +
+      (userbotHealth.lastEventAt ? `🕒 <b>Oxirgi tekshiruv:</b> ${new Date(userbotHealth.lastEventAt).toLocaleString('uz-UZ')}\n` : '') +
       `🔔 <b>Monitoring:</b> @CardXabarBot & @humocardbot to‘lov xabarnomalari\n\n` +
       `⚙️ <i>Agar hisobingizni almashtirmoqchi bo‘lsangiz yoki userbotni to‘xtatmoqchi bo‘lsangiz, quyidagi tugma orqali uzishingiz mumkin (2 bosqichli tasdiq talab qilinadi).</i>`,
       {
@@ -6722,6 +6736,7 @@ export async function POST(request: Request) {
         try {
           const userShops = await db.select().from(shops).where(eq(shops.userId, userIdStr)).limit(1)
           const targetShopId = userShops[0]?.id || `shop-${userIdStr}`
+          await db.delete(userbotConnections).where(eq(userbotConnections.userId, userIdStr))
           await db.insert(userbotConnections).values({
             id: connId,
             shopId: targetShopId,
@@ -6730,6 +6745,7 @@ export async function POST(request: Request) {
             apiHash: flow.userbot?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
+            error: null,
           })
           await db.update(shops).set({ userbotSession: res.sessionString }).where(eq(shops.userId, userIdStr))
         } catch (dbErr) {
@@ -6773,6 +6789,7 @@ export async function POST(request: Request) {
         try {
           const userShops = await db.select().from(shops).where(eq(shops.userId, userIdStr)).limit(1)
           const targetShopId = userShops[0]?.id || `shop-${userIdStr}`
+          await db.delete(userbotConnections).where(eq(userbotConnections.userId, userIdStr))
           await db.insert(userbotConnections).values({
             id: connId,
             shopId: targetShopId,
@@ -6781,6 +6798,7 @@ export async function POST(request: Request) {
             apiHash: flow.userbot?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
+            error: null,
           })
           await db.update(shops).set({ userbotSession: res.sessionString }).where(eq(shops.userId, userIdStr))
         } catch (dbErr) {

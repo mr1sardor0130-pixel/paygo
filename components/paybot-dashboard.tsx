@@ -2492,6 +2492,42 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
           </div>
         </div>
 
+        {/* Userbot Disconnect Alert Banner */}
+        {currentUser?.userbotStatus?.needsReconnect && (
+          <div className="mb-6 rounded-2xl border border-red-300 bg-red-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="size-9 rounded-xl bg-red-100 text-red-600 grid place-items-center shrink-0 mt-0.5">
+                <AlertCircle size={18} />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-red-900">
+                  Userbot aloqasi uzilgan — to‘lovlar avtomatik tekshirilmayapti
+                </p>
+                <p className="text-xs text-red-700 mt-0.5">
+                  Sabab: {currentUser.userbotStatus.error || 'Telegram sessiyasi uzildi'}. Bot orqali qayta ulashingiz kerak.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => verifyUser(token, currentUser?.telegramId || currentUser?.userId, activeShopId)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition"
+              >
+                <RefreshCw size={13} /> Yangilash
+              </button>
+              <a
+                href="https://t.me/Pay_Gouzbot"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 px-3.5 py-2 text-xs font-bold text-white transition shadow-xs"
+              >
+                <Bot size={14} /> Botda qayta ulash
+              </a>
+            </div>
+          </div>
+        )}
+
         {/* Dynamic Gear Loader Transition for Tab changes */}
         {tabLoading && (
           <div className="my-12 flex justify-center py-8">

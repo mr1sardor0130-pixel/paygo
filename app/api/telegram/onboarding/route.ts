@@ -93,6 +93,7 @@ export async function POST(request: Request) {
         const connectionId = randomUUID()
         const targetShopId = shopId || 'default-shop'
         try {
+          await db.delete(userbotConnections).where(eq(userbotConnections.userId, userId))
           await db.insert(userbotConnections).values({
             id: connectionId,
             shopId: targetShopId,
@@ -101,6 +102,7 @@ export async function POST(request: Request) {
             apiHash: state?.apiHash || null,
             sessionString: res.sessionString,
             status: 'active',
+            error: null,
           })
           await db
             .update(shops)
@@ -143,6 +145,7 @@ export async function POST(request: Request) {
       const connectionId = randomUUID()
       const targetShopId = shopId || 'default-shop'
       try {
+        await db.delete(userbotConnections).where(eq(userbotConnections.userId, userId))
         await db.insert(userbotConnections).values({
           id: connectionId,
           shopId: targetShopId,
@@ -151,6 +154,7 @@ export async function POST(request: Request) {
           apiHash: state?.apiHash || null,
           sessionString: res.sessionString,
           status: 'active',
+          error: null,
         })
         await db
           .update(shops)

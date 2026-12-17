@@ -5,6 +5,7 @@ import { eq, or, desc } from 'drizzle-orm'
 import { isAdminTelegramId, isSuperAdminTelegramId } from '@/lib/admin'
 import { resolveAuthUser } from '@/lib/auth-server'
 import { getShopCards } from '@/lib/shop-cards'
+import { getUserbotHealthForUser } from '@/lib/telegram-userbot'
 
 export const dynamic = 'force-dynamic'
 
@@ -104,6 +105,8 @@ export async function GET(request: Request) {
       subCheck = await checkUserMandatorySub(telegramId)
     }
 
+    const userbotStatus = await getUserbotHealthForUser(effectiveTgId)
+
     const serializeShop = (s: any) => (s ? { ...s, cards: getShopCards(s) } : null)
 
     return NextResponse.json({
@@ -115,6 +118,7 @@ export async function GET(request: Request) {
       role: isSuperAdmin ? 'superadmin' : (isAdmin ? 'admin' : role),
       shop: serializeShop(activeShop),
       shops: userShops.map((s: any) => serializeShop(s)),
+      userbotStatus,
       mandatorySubRequired: !subCheck.ok,
       missingChannels: subCheck.missingChannels,
     })
