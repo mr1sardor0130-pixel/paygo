@@ -53,13 +53,20 @@ import {
   UserPlus,
   DownloadCloud,
   Palette,
+  Eye,
 } from 'lucide-react'
 import Link from 'next/link'
 import { DatabaseBackupPanel } from '@/components/admin/database-backup-panel'
+import {
+  AdminPaymentsExplorer,
+  AdminPaymentDetailDrawer,
+  AdminShopInspectorModal,
+  AdminUserInspectorModal,
+} from '@/components/admin/admin-support-hub'
 import { GearLoader, ButtonGearSpinner, DoubleGearIcon } from '@/components/gear-loader'
 import { PAYMENT_THEMES, getPaymentTheme, DEFAULT_THEME_ID } from '@/lib/payment-themes'
 
-export type TabType = 'overview' | 'shop_settings' | 'my_shops' | 'vip_rooms' | 'test_payment' | 'webhook_docs' | 'shops' | 'tariffs' | 'admins' | 'payments' | 'users' | 'broadcast' | 'official_channels' | 'db_backup'
+export type TabType = 'overview' | 'admin_payments' | 'shop_settings' | 'my_shops' | 'vip_rooms' | 'test_payment' | 'webhook_docs' | 'shops' | 'tariffs' | 'admins' | 'payments' | 'users' | 'broadcast' | 'official_channels' | 'db_backup'
 
 export interface PaybotDashboardProps {
   initialTab?: TabType
@@ -204,6 +211,14 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
   // Official PayGo Platform Logo & Admin Editing State
   const [paygoOfficialLogo, setPaygoOfficialLogo] = useState('')
   const [editingShop, setEditingShop] = useState<any>(null)
+  const [supportHealth, setSupportHealth] = useState<{
+    shopHealth: Record<string, any>
+    userSummary: Record<string, any>
+  } | null>(null)
+  const [inspectingShopId, setInspectingShopId] = useState<string | null>(null)
+  const [inspectingUserId, setInspectingUserId] = useState<string | null>(null)
+  const [inspectingPaymentId, setInspectingPaymentId] = useState<string | null>(null)
+  const [adminPaymentsFilter, setAdminPaymentsFilter] = useState<{ shopId?: string; userId?: string }>({})
 
   // Custom Brand Logos State (HUMO, UZCARD, PAYME, CLICK, UZUM)
   const [brandLogos, setBrandLogos] = useState({
@@ -689,7 +704,7 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
         loadVipRooms(authToken, fallbackUserId || data.telegramId || data.userId)
         // If admin, load CRM
         if (data.isAdmin) {
-          loadCrm(data.telegramId || data.userId)
+          loadCrm(data.telegramId || data.userId, authToken)
         }
       } else {
         localStorage.removeItem('paygo_token')
@@ -1203,21 +1218,45 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
     }
   }
 
+  // Load Admin Support Health Summary (cards, userbot, webhook, payment counts)
+  const loadSupportHealth = async (authToken?: string) => {
+    const effectiveToken = authToken || token
+    if (!effectiveToken) return
+    try {
+      const res = await fetch('/api/admin/support?view=shops_health', {
+        headers: {
+          Authorization: `Bearer ${effectiveToken}`,
+        },
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        setSupportHealth({
+          shopHealth: data.shopHealth || {},
+          userSummary: data.userSummary || {},
+        })
+      }
+    } catch {}
+  }
+
   // Load CRM Data (for Admins)
-  const loadCrm = async (adminId?: string) => {
+  const loadCrm = async (adminId?: string, authToken?: string) => {
     const currentAdminId = adminId || currentUser?.telegramId || currentUser?.userId
+    const effectiveToken = authToken || token
     if (!currentAdminId) return
     setLoading(true)
     try {
       const res = await fetch(`/api/admin/crm?adminId=${encodeURIComponent(currentAdminId)}`, {
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${effectiveToken}`,
           'x-telegram-user-id': currentAdminId,
         },
       })
       const data = await res.json()
       if (data.ok) {
         setCrmData(data)
+        if (effectiveToken) {
+          loadSupportHealth(effectiveToken)
+        }
         if (data.brandLogos) {
           if (data.brandLogos.paygo) {
             setPaygoOfficialLogo(data.brandLogos.paygo)
@@ -2257,6 +2296,27 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
 
                     <button
                       onClick={() => {
+                        setAdminPaymentsFilter({})
+                        handleSwitchTab('admin_payments', () => { if (!crmData) loadCrm() })
+                        setIsNavDrawerOpen(false)
+                      }}
+                      className={`w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                        activeTab === 'admin_payments'
+                          ? 'bg-[#1769e0] text-white shadow-xs'
+                          : 'text-slate-700 hover:bg-blue-50/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <CreditCard size={16} />
+                        <span>💳 Mijoz Tranzaksiyalari</span>
+                      </div>
+                      <span className="rounded-full bg-blue-100 text-blue-800 px-2 py-0.5 text-[10px] font-bold">
+                        {crmData?.payments?.length || 0}
+                      </span>
+                    </button>
+
+                    <button
+                      onClick={() => {
                         handleSwitchTab('shops', () => { if (!crmData) loadCrm() })
                         setIsNavDrawerOpen(false)
                       }}
@@ -2412,6 +2472,7 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                 {activeTab === 'webhook_docs' && '📚 Webhook Doksi (JSON)'}
                 {activeTab === 'logs' && '📋 Tizim Loglari & Webhooklar'}
                 {activeTab === 'overview' && '📊 Admin Statistika & Monitoring'}
+                {activeTab === 'admin_payments' && '💳 Mijoz Tranzaksiyalari & Yordam'}
                 {activeTab === 'shops' && `🏪 Jami Do‘konlar (${crmData?.shops?.length || 0})`}
                 {activeTab === 'users' && `👥 Foydalanuvchilar Boshqaruvi (${crmData?.users?.length || 0})`}
                 {activeTab === 'broadcast' && '📢 Ommaviy E‘lon Yuborish'}
@@ -2468,6 +2529,20 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                   }`}
                 >
                   👥 Foydalanuvchilar ({crmData?.users?.length || 0})
+                </button>
+
+                <button
+                  onClick={() => {
+                    setAdminPaymentsFilter({})
+                    handleSwitchTab('admin_payments', () => { if (!crmData) loadCrm() })
+                  }}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                    activeTab === 'admin_payments'
+                      ? 'bg-[#1769e0] text-white shadow-xs'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  💳 Tranzaksiyalar
                 </button>
 
                 <button
@@ -4405,9 +4480,21 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
 
             {/* Recent Payments Table */}
             <div className="bg-white border border-[#e2e8f0] rounded-3xl p-6 shadow-sm overflow-hidden mt-6">
-              <h2 className="text-lg font-bold text-[#152238] mb-4">
-                🔄 So‘nggi tranzaksiyalar
-              </h2>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <h2 className="text-lg font-bold text-[#152238]">
+                  🔄 So‘nggi tranzaksiyalar
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminPaymentsFilter({})
+                    handleSwitchTab('admin_payments')
+                  }}
+                  className="text-xs font-bold text-[#1769e0] hover:underline text-left sm:text-right"
+                >
+                  Barcha tranzaksiyalar →
+                </button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs text-[#64748b]">
                   <thead className="bg-[#f8fafc] text-[#475569] font-bold border-b border-[#e2e8f0]">
@@ -4417,39 +4504,65 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                       <th className="p-3">Summa</th>
                       <th className="p-3">Holat</th>
                       <th className="p-3">Tur (Real/Test)</th>
+                      <th className="p-3 text-right">Batafsil</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#f1f5f9]">
-                    {crmData?.payments?.slice(0, 10).map((p: any) => (
-                      <tr key={p.id} className="hover:bg-[#f8fafc]">
-                        <td className="p-3">{new Date(p.createdAt).toLocaleString('uz-UZ')}</td>
-                        <td className="p-3 font-mono text-[#1769e0]">{p.shopId}</td>
-                        <td className="p-3 font-bold text-[#152238]">{Number(p.amount).toLocaleString()} UZS</td>
-                        <td className="p-3">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                              p.status === 'paid'
-                                ? 'bg-[#eaf8f1] text-[#16865b]'
-                                : p.status === 'pending'
-                                ? 'bg-[#fff4df] text-[#ae7212]'
-                                : 'bg-[#fee2e2] text-[#dc2626]'
-                            }`}
-                          >
-                            {p.status}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          {p.isTest ? (
-                            <span className="text-[#ae7212] font-semibold bg-[#fff4df] px-2 py-0.5 rounded text-[10px]">Test To‘lov</span>
-                          ) : (
-                            <span className="text-[#16865b] font-semibold bg-[#eaf8f1] px-2 py-0.5 rounded text-[10px]">Real To‘lov</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                    {crmData?.payments?.slice(0, 12).map((p: any) => {
+                      const shopMatch = crmData?.shops?.find((s: any) => s.id === p.shopId)
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => setInspectingPaymentId(p.id)}
+                          className="hover:bg-[#f8fafc] cursor-pointer transition"
+                        >
+                          <td className="p-3 tabular-nums whitespace-nowrap">{new Date(p.createdAt).toLocaleString('uz-UZ')}</td>
+                          <td className="p-3">
+                            <div className="font-semibold text-[#152238]">{shopMatch?.name || 'Noma’lum do‘kon'}</div>
+                            <div className="font-mono text-[11px] text-[#1769e0]">
+                              {p.id}
+                              {p.orderId ? <span className="text-slate-400"> · {p.orderId}</span> : null}
+                            </div>
+                          </td>
+                          <td className="p-3 font-bold text-[#152238] tabular-nums whitespace-nowrap">{Number(p.amount).toLocaleString()} UZS</td>
+                          <td className="p-3">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                p.status === 'paid'
+                                  ? 'bg-[#eaf8f1] text-[#16865b]'
+                                  : p.status === 'pending'
+                                  ? 'bg-[#fff4df] text-[#ae7212]'
+                                  : 'bg-[#fee2e2] text-[#dc2626]'
+                              }`}
+                            >
+                              {p.status}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            {p.isTest ? (
+                              <span className="text-[#ae7212] font-semibold bg-[#fff4df] px-2 py-0.5 rounded text-[10px]">Test To‘lov</span>
+                            ) : (
+                              <span className="text-[#16865b] font-semibold bg-[#eaf8f1] px-2 py-0.5 rounded text-[10px]">Real To‘lov</span>
+                            )}
+                          </td>
+                          <td className="p-3 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setInspectingPaymentId(p.id)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Eye size={12} /> Ko‘rish
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
                     {!crmData?.payments?.length && (
                       <tr>
-                        <td colSpan={5} className="p-4 text-center">Hozircha to‘lovlar yo‘q.</td>
+                        <td colSpan={6} className="p-4 text-center">Hozircha to‘lovlar yo‘q.</td>
                       </tr>
                     )}
                   </tbody>
@@ -4457,6 +4570,21 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
               </div>
             </div>
           </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* TAB: ADMIN PAYMENTS EXPLORER (MIJOZ TRANZAKSIYALARI) */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'admin_payments' && currentUser?.isAdmin && (
+          <AdminPaymentsExplorer
+            key={`${adminPaymentsFilter.shopId || ''}_${adminPaymentsFilter.userId || ''}`}
+            token={token}
+            showToast={showToast}
+            initialShopId={adminPaymentsFilter.shopId}
+            initialUserId={adminPaymentsFilter.userId}
+            onOpenShop={(shopId) => setInspectingShopId(shopId)}
+            onOpenUser={(userId) => setInspectingUserId(userId)}
+          />
         )}
 
         {/* ------------------------------------------------------------- */}
@@ -4625,7 +4753,7 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                           <tr>
                             <th className="p-3.5">Do‘kon</th>
                             <th className="p-3.5">Karta (HUMO)</th>
-                            <th className="p-3.5">Hisob Egasi & Bank</th>
+                            <th className="p-3.5">Texnik holat</th>
                             <th className="p-3.5">Telegram User ID</th>
                             <th className="p-3.5">Holat</th>
                             <th className="p-3.5 text-right">Boshqaruv</th>
@@ -4636,6 +4764,26 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                             const cardDisplay = s.cardNumber
                               ? s.cardNumber.replace(/(\d{4})(?=\d)/g, '$1 ')
                               : `•••• ${s.cardLast4 || '3587'}`
+                            const health = supportHealth?.shopHealth?.[s.id]
+                            const ubStatus = health?.userbotStatus || 'none'
+                            const ubLabel =
+                              ubStatus === 'active'
+                                ? 'Userbot faol'
+                                : ubStatus === 'legacy'
+                                ? 'Sessiya bor'
+                                : ubStatus === 'error' || ubStatus === 'disconnected'
+                                ? 'Userbot uzilgan'
+                                : 'Userbot yo‘q'
+                            const ubClass =
+                              ubStatus === 'active'
+                                ? 'text-[#15803d]'
+                                : ubStatus === 'legacy'
+                                ? 'text-[#1d4ed8]'
+                                : ubStatus === 'error' || ubStatus === 'disconnected'
+                                ? 'text-[#b91c1c]'
+                                : 'text-[#64748b]'
+                            const whStatus = health?.lastWebhookStatus
+                            const whOk = typeof whStatus === 'number' && whStatus >= 200 && whStatus < 300
                             return (
                               <tr key={s.id} className="hover:bg-[#f8fafc]/80 transition">
                                 <td className="p-3.5">
@@ -4648,10 +4796,19 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                                       </div>
                                     )}
                                     <div>
-                                      <p className="font-bold text-[#152238]">{s.name}</p>
+                                      <button
+                                        type="button"
+                                        onClick={() => setInspectingShopId(s.id)}
+                                        className="font-bold text-[#152238] hover:text-[#1769e0] hover:underline text-left"
+                                      >
+                                        {s.name}
+                                      </button>
+                                      <p className="text-[10px] text-slate-400">
+                                        {s.accountOwner || '—'} · {s.cardBank || 'HUMOCARD'}
+                                      </p>
                                       {s.webhookUrl && (
-                                        <p className="text-[10px] text-slate-400 truncate max-w-[140px]" title={s.webhookUrl}>
-                                          🔗 {s.webhookUrl}
+                                        <p className="text-[10px] text-slate-400 truncate max-w-[160px]" title={s.webhookUrl}>
+                                          {s.webhookUrl}
                                         </p>
                                       )}
                                     </div>
@@ -4674,20 +4831,47 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                                       </button>
                                     )}
                                   </div>
+                                  {health && (
+                                    <p className="mt-1 font-sans text-[10px] text-slate-500">
+                                      {health.cardsCount || 1} ta karta
+                                      {health.hasVirtualCard ? ' · Virtual bor' : ''}
+                                      {health.cardsCount > 1 ? ` · Navbat #${(health.cardRotationIndex || 0) + 1}` : ''}
+                                    </p>
+                                  )}
                                 </td>
                                 <td className="p-3.5">
-                                  <p className="font-medium text-[#152238]">{s.accountOwner || '—'}</p>
-                                  <p className="text-[10px] text-slate-400">{s.cardBank || 'HUMOCARD'}</p>
+                                  {health ? (
+                                    <div className="space-y-0.5 text-[11px] tabular-nums">
+                                      <div className={`font-semibold ${ubClass}`}>{ubLabel}</div>
+                                      <div className="text-slate-600">
+                                        {health.paidPayments || 0}/{health.totalPayments || 0} to‘lov · {Number(health.totalVolume || 0).toLocaleString('uz-UZ')} so‘m
+                                      </div>
+                                      <div className="text-[10px] text-slate-500">
+                                        Webhook:{' '}
+                                        {whStatus != null ? (
+                                          <span className={whOk ? 'font-semibold text-[#15803d]' : 'font-semibold text-[#b91c1c]'}>
+                                            HTTP {whStatus}
+                                          </span>
+                                        ) : health.webhookConfigured ? (
+                                          <span>Sinov qilinmagan</span>
+                                        ) : (
+                                          <span>Sozlanmagan</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">Yuklanmoqda...</span>
+                                  )}
                                 </td>
                                 <td className="p-3.5 font-mono">
-                                  <a
-                                    href={`tg://user?id=${s.userId}`}
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectingUserId(String(s.userId))}
                                     className="text-blue-600 hover:underline inline-flex items-center gap-1 font-semibold"
-                                    title="Telegramda xabar yozish"
+                                    title="Foydalanuvchi profilini ochish"
                                   >
                                     {s.userId}
-                                    <ExternalLink size={11} />
-                                  </a>
+                                  </button>
                                 </td>
                                 <td className="p-3.5">
                                   <span
@@ -4703,9 +4887,18 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                                 <td className="p-3.5 text-right">
                                   <div className="flex items-center justify-end gap-1.5">
                                     <button
+                                      onClick={() => setInspectingShopId(s.id)}
+                                      className="rounded-xl bg-[#eff6ff] hover:bg-[#dbeafe] text-[#1769e0] px-3 py-1.5 text-xs font-bold border border-blue-200 flex items-center gap-1 transition"
+                                      title="Do‘kon holati, userbot, webhook va tranzaksiyalar"
+                                    >
+                                      <Eye size={13} />
+                                      <span>Batafsil</span>
+                                    </button>
+
+                                    <button
                                       onClick={() => setEditingShop({ ...s })}
                                       className="rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 text-xs font-bold border border-slate-300 flex items-center gap-1 transition"
-                                      title="Do‘kon sozlamalari va webhook"
+                                      title="Tezkor sozlash"
                                     >
                                       <Settings2 size={13} />
                                       <span>Sozlash</span>
@@ -5939,6 +6132,7 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                   <tr>
                     <th className="p-3">Telegram ID & Chat</th>
                     <th className="p-3">Maqom (Tarif)</th>
+                    <th className="p-3">Do‘kon va to‘lovlar</th>
                     <th className="p-3">Amal Muddati</th>
                     <th className="p-3">Referallar</th>
                     <th className="p-3 text-right">Amallar & Premium</th>
@@ -5956,18 +6150,39 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                     })
                     ?.map((u: any) => {
                       const isPrem = u.tier === 'premium' && u.premiumEndsAt && new Date(u.premiumEndsAt) > new Date()
+                      const uSum = supportHealth?.userSummary?.[String(u.telegramId)]
+                      const ubLabel =
+                        uSum?.userbotStatus === 'active'
+                          ? 'Userbot faol'
+                          : uSum?.userbotStatus === 'error' || uSum?.userbotStatus === 'disconnected'
+                          ? 'Userbot uzilgan'
+                          : uSum?.userbotStatus === 'legacy'
+                          ? 'Sessiya bor'
+                          : 'Userbot yo‘q'
+                      const ubClass =
+                        uSum?.userbotStatus === 'active'
+                          ? 'text-[#15803d]'
+                          : uSum?.userbotStatus === 'error' || uSum?.userbotStatus === 'disconnected'
+                          ? 'text-[#b91c1c]'
+                          : 'text-slate-500'
                       return (
                         <tr key={u.telegramId} className="hover:bg-[#f8fafc]">
                           <td className="p-3">
                             <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-[#152238]">{u.telegramId}</span>
+                              <button
+                                type="button"
+                                onClick={() => setInspectingUserId(String(u.telegramId))}
+                                className="font-mono font-bold text-[#152238] hover:text-[#1769e0] hover:underline"
+                              >
+                                {u.telegramId}
+                              </button>
                               <a
                                 href={`tg://user?id=${u.telegramId}`}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 rounded-lg bg-[#eff6ff] px-2 py-1 text-[11px] font-bold text-[#1769e0] hover:bg-[#dbeafe] transition"
                               >
-                                💬 Shaxsiy Chat
+                                💬 Chat
                               </a>
                             </div>
                           </td>
@@ -5980,6 +6195,20 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                               {isPrem ? '💎 Premium VIP' : 'Oddiy (Bepul)'}
                             </span>
                           </td>
+                          <td className="p-3 tabular-nums">
+                            {uSum ? (
+                              <div className="space-y-0.5 text-[11px]">
+                                <div className="font-semibold text-[#152238]">
+                                  {uSum.shopsCount || 0} ta do‘kon · {uSum.paidPayments || 0}/{uSum.totalPayments || 0} to‘lov
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {Number(uSum.totalVolume || 0).toLocaleString('uz-UZ')} so‘m · <span className={`font-semibold ${ubClass}`}>{ubLabel}</span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Ma’lumot yo‘q</span>
+                            )}
+                          </td>
                           <td className="p-3 font-mono text-[11px]">
                             {u.premiumEndsAt && new Date(u.premiumEndsAt) > new Date()
                               ? new Date(u.premiumEndsAt).toLocaleString('uz-UZ')
@@ -5989,7 +6218,13 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                             👥 {u.referralCount || 0} ta do‘st
                           </td>
                           <td className="p-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              <button
+                                onClick={() => setInspectingUserId(String(u.telegramId))}
+                                className="rounded-lg border border-blue-200 bg-[#eff6ff] px-2.5 py-1 text-[11px] font-bold text-[#1769e0] hover:bg-[#dbeafe] inline-flex items-center gap-1"
+                              >
+                                <Eye size={11} /> Batafsil / Yordam
+                              </button>
                               <button
                                 onClick={async () => {
                                   const res = await fetch('/api/admin/crm', {
@@ -6868,9 +7103,12 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                       return
                     }
                     showToast('Sinov webhook yuborilmoqda...')
-                    const res = await fetch('/api/paybot', {
+                    const res = await fetch('/api/admin/support', {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                      },
                       body: JSON.stringify({
                         action: 'test_webhook',
                         webhookUrl: editingShop.webhookUrl,
@@ -6880,8 +7118,9 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
                     const data = await res.json()
                     if (res.ok && data.ok) {
                       showToast(`Webhook yetkazildi! Status: ${data.status}`)
+                      loadSupportHealth()
                     } else {
-                      showToast(data.message || 'Webhook yetkazib bo‘lmadi', 'error')
+                      showToast(data.error || data.message || 'Webhook yetkazib bo‘lmadi', 'error')
                     }
                   }}
                   className="rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 px-4 py-2.5 text-xs font-bold flex items-center gap-1.5"
@@ -6930,6 +7169,74 @@ export function PaybotDashboard({ initialTab, adminOnly = false }: PaybotDashboa
               </div>
             </div>
           </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* ADMIN SUPPORT INSPECTORS (SHOP, USER, PAYMENT) */}
+        {/* ------------------------------------------------------------- */}
+        {inspectingShopId && currentUser?.isAdmin && (
+          <AdminShopInspectorModal
+            shopId={inspectingShopId}
+            token={token}
+            showToast={showToast}
+            onClose={() => setInspectingShopId(null)}
+            onChanged={() => {
+              loadCrm()
+              loadSupportHealth()
+            }}
+            onOpenUser={(uid) => {
+              setInspectingShopId(null)
+              setInspectingUserId(uid)
+            }}
+            onViewAllShopPayments={(sid) => {
+              setInspectingShopId(null)
+              setAdminPaymentsFilter({ shopId: sid })
+              handleSwitchTab('admin_payments')
+            }}
+          />
+        )}
+
+        {inspectingUserId && currentUser?.isAdmin && (
+          <AdminUserInspectorModal
+            userId={inspectingUserId}
+            token={token}
+            showToast={showToast}
+            onClose={() => setInspectingUserId(null)}
+            onChanged={() => {
+              loadCrm()
+              loadSupportHealth()
+            }}
+            onOpenShop={(sid) => {
+              setInspectingUserId(null)
+              setInspectingShopId(sid)
+            }}
+            onViewAllUserPayments={(uid) => {
+              setInspectingUserId(null)
+              setAdminPaymentsFilter({ userId: uid })
+              handleSwitchTab('admin_payments')
+            }}
+          />
+        )}
+
+        {inspectingPaymentId && currentUser?.isAdmin && (
+          <AdminPaymentDetailDrawer
+            paymentId={inspectingPaymentId}
+            token={token}
+            showToast={showToast}
+            onClose={() => setInspectingPaymentId(null)}
+            onChanged={() => {
+              loadCrm()
+              loadSupportHealth()
+            }}
+            onOpenShop={(sid) => {
+              setInspectingPaymentId(null)
+              setInspectingShopId(sid)
+            }}
+            onOpenUser={(uid) => {
+              setInspectingPaymentId(null)
+              setInspectingUserId(uid)
+            }}
+          />
         )}
 
         {/* ------------------------------------------------------------- */}
